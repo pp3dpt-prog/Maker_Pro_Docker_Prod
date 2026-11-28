@@ -347,7 +347,7 @@ export async function downloadStl(req, res) {
     const tipo = tipoDesign(design);
     const isCubo = tipo === 'litofania-cubo';
     const isCaixaLuzLito = tipo === 'litofania-caixa-luz';
-    const isTermo = tipo === 'termoformagem-molde';
+    const isTermo = tipo === 'termoformagem-molde' || tipo === 'termoformagem-enfeite';
     const isCaixaLuzLogo = tipo === 'caixa-luz-logo';
     const isCaixaLuzNeon = tipo === 'caixa-luz-neon';
     if (!isVetor && !isCubo && !isCaixaLuzLito && !isTermo && !isCaixaLuzLogo && !isCaixaLuzNeon && typeof paramsNormalizados.image_path === 'string' && paramsNormalizados.image_path.startsWith('uploads/')) {
@@ -550,29 +550,26 @@ export async function downloadStl(req, res) {
       await fsp.writeFile(guiaPath, guiaCaixaLuz(geoCaixa), 'ascii');
       files.push({ name: 'guia_caixa_luz.txt', path: guiaPath });
     } else if (isTermo) {
-      // Termoformagem/Prensagem: macho + fêmea (JS, igual vetorização do
-      // porta-chaves de imagem) + moldura (JS) + guia
-      if (typeof paramsNormalizados.image_path !== 'string' || !paramsNormalizados.image_path.startsWith(`uploads/${user.id}/`)) {
-        throw Object.assign(new Error('Carrega uma imagem/SVG.'), { status: 400 });
+      // Termoformagem (app/termoformagem.js — o MESMO código da pré-visualização no browser):
+      // kit de molde (macho + fêmea + moldura em 2 peças) ou enfeite em 2 metades (moldes em
+      // cúpula + 2 folhas em rede + parafuso com argola). Forma pronta ou imagem/SVG do cliente.
+      const usaImagem = paramsNormalizados.fonte !== 'pronta';
+      let vetor = null;
+      if (usaImagem) {
+        if (typeof paramsNormalizados.image_path !== 'string' || !paramsNormalizados.image_path.startsWith(`uploads/${user.id}/`)) {
+          throw Object.assign(new Error('Carrega uma imagem/SVG ou escolhe uma forma pronta.'), { status: 400 });
+        }
+        vetor = await obterVetor(paramsNormalizados.image_path, paramsNormalizados);
       }
-      const vetor = await obterVetor(paramsNormalizados.image_path, paramsNormalizados);
-      const rt = gerarTermoformagem(vetor, paramsNormalizados, { final: true });
-
-      const machoPath = `${base}_macho.stl`;
-      await fsp.writeFile(machoPath, trisParaStl(rt.macho));
-      files.push({ name: 'macho.stl', path: machoPath });
-
-      const femeaPath = `${base}_femea.stl`;
-      await fsp.writeFile(femeaPath, trisParaStl(rt.femea));
-      files.push({ name: 'femea.stl', path: femeaPath });
-
-      const moldPath = `${base}_moldura.stl`;
-      await fsp.writeFile(moldPath, trisParaStl(rt.moldura));
-      files.push({ name: 'moldura.stl', path: moldPath });
-
+      const rt = gerarTermoformagem(vetor, paramsNormalizados, { final: true, modelo: tipo === 'termoformagem-enfeite' ? 'enfeite' : null });
+      for (const pc of rt.pecas) {
+        const pPath = `${base}_${pc.ficheiro}`;
+        await fsp.writeFile(pPath, trisParaStl(pc.tris));
+        files.push({ name: pc.ficheiro, path: pPath });
+      }
       const guiaPath = `${base}_guia.txt`;
-      await fsp.writeFile(guiaPath, guiaTermoformagem(rt.g), 'ascii');
-      files.push({ name: 'guia_termoformagem.txt', path: guiaPath });
+      await fsp.writeFile(guiaPath, guiaTermoformagem(rt.g, rt), 'ascii');
+      files.push({ name: rt.g.modelo === 'enfeite' ? 'guia_enfeite.txt' : 'guia_termoformagem.txt', path: guiaPath });
     } else if (isCaixaLuzLogo) {
       // Caixa de Luz — logótipo/texto: corpo (novo, paredes ocas) + frente/cores
       // (igual ao porta-chaves de imagem, ver construirPecas) + guia
