@@ -1,3 +1,4 @@
+import { parteAtiva, corParte } from '../lib/partes.js';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
@@ -19,6 +20,7 @@ import { GERADORES_ILUMINARIA, gerarIluminaria, trisParaStl } from '../app/ilumi
 import { scadVars }           from '../lib/scad.js';
 import { aplicarAjusteTexto } from '../lib/textFit.js';
 import { aplicarLogo } from '../lib/logo.js';
+import { temLicencaComercial } from '../lib/licenca.js';
 import { ENGINE_VETOR, gerarFicheirosVetor, validarCaminhoImagem, obterVetor } from '../app/vetorPortachaves.js';
 import { tresMf, lerStl, stlBinario } from '../app/ficheiros3d.js';
 import { fatiasParaTriangulos } from '../app/vetorGeom.js';
@@ -131,9 +133,40 @@ async function uploadToStorage(filePath, storagePath, mimeType) {
  *
  * Com AMS: o template corre uma vez por parte (modo = parte.modo) e as malhas vão
  * para um 3MF com uma peça por cor (Bambu Studio / Orca atribuem um filamento a cada).
- * Sem AMS: um STL único (modo = "tudo") + LEIA-ME com a camada da troca de cor.
+ * Sem AMS: um STL único (modo = "tudo") + LEIA-ME com a camada da troca de cor — ou, com
+ * "sem_ams_ficheiros", peças separadas para imprimir cada uma na sua cor e colar.
  * Partes vazias (p.ex. sem texto) não geram ficheiro e são saltadas; a 1.ª é obrigatória.
+ * Partes com "so_quando" / "min_param" só correm quando se aplicam (lib/partes.js); "cor_auto_param"
+ * dá a cor quando o cor_param está vazio (p.ex. a cor detetada na imagem, <zona>_c<i>_hex);
+ * "agrupar_por_cor": true junta numa só peça do 3MF as partes com a mesma cor.
+ * "sem_ams_juntar_partes": true faz o STL sem AMS juntando as partes (sem o modo "tudo").
  */
+/**
+ * Ficheiros separados (generation_schema.ficheiros ou multicor.ficheiros_extra): o template corre
+ * uma vez por ficheiro, com os parâmetros do cliente + os do ficheiro, p.ex.
+ *   "ficheiros": [ { "nome": "suporte.stl", "params": { "peca": "Suporte" } },
+ *                  { "nome": "parafusos.stl", "params": { "peca": "Parafusos" } } ]
+ * Ficheiros vazios são saltados (menos o 1.º). Vários ficheiros → ZIP (mais abaixo).
+ */
+export async function gerarFicheirosSeparados({ design, params, base, lista }) {
+  const out = [];
+  // "so_quando": { "<param>": "<valor>" } (opcional) — o ficheiro só sai com esse valor
+  const ativos = lista.filter(f => parteAtiva(f, params));
+  for (const [i, f] of ativos.entries()) {
+    const nome = String(f.nome || `parte_${i + 1}.stl`).replace(/[^\w.-]+/g, '_');
+    const stlPath = `${base}_f${i}.stl`;
+    try {
+      await gerarSTL({ scadTemplate: design.scad_template, params: { ...params, ...(f.params || {}) }, outFile: stlPath });
+    } catch (e) {
+      if (i === 0) throw e;
+      console.log(`Ficheiros: "${nome}" vazio, saltado`);
+      continue;
+    }
+    out.push({ name: nome, path: stlPath });
+  }
+  return out;
+}
+
 export function semAms(cfg, params) {
   const v = String(params?.[cfg.param_impressao || 'impressao'] ?? '');
   return /^sem/i.test(v.trim());
@@ -141,14 +174,48 @@ export function semAms(cfg, params) {
 
 export async function gerarMulticor({ design, params, base, nomeBase }) {
   const cfg = design.generation_schema.multicor;
-  const partesCfg = Array.isArray(cfg.partes) ? cfg.partes : [];
+  // partes com so_quando / min_param (lib/partes.js) só correm quando se aplicam
+  const partesCfg = (Array.isArray(cfg.partes) ? cfg.partes : []).filter((p, i) => i === 0 || parteAtiva(p, params));
+
+  if (semAms(cfg, params) && Array.isArray(cfg.sem_ams_ficheiros) && cfg.sem_ams_ficheiros.length) {
+    // Sem AMS, peças separadas para imprimir cada uma na sua cor e colar (p.ex. a auréola do anjo):
+    //   "sem_ams_ficheiros": [ { "nome": "anjo.stl", "params": { "modo": "corpo" } }, … ]
+    const fx = await gerarFicheirosSeparados({ design, params, base, lista: cfg.sem_ams_ficheiros });
+    if (Array.isArray(cfg.texto_sem_ams) && cfg.texto_sem_ams.length) {
+      const txtPath = `${base}_leia-me.txt`;
+      await fsp.writeFile(txtPath, [`pp3d.pt — ${design.nome}`, '', ...cfg.texto_sem_ams.map(String), ''].join('\r\n'), 'utf8');
+      fx.push({ name: 'LEIA-ME_impressao.txt', path: txtPath });
+    }
+    return fx;
+  }
 
   if (semAms(cfg, params)) {
     const stlPath = `${base}.stl`;
-    await gerarSTL({ scadTemplate: design.scad_template, params: { ...params, modo: 'tudo' }, outFile: stlPath });
+    if (cfg.sem_ams_juntar_partes) {
+      // "sem_ams_juntar_partes": true — em vez do modo "tudo" (o OpenSCAD do servidor demora minutos
+      // a unir as partes com o CGAL), gera cada parte como no 3MF e junta os triângulos num só STL.
+      // O slicer trata as partes encostadas como uma peça.
+      const todos = [];
+      for (const [i, p] of partesCfg.entries()) {
+        const sp = `${base}_j${i}.stl`;
+        try {
+          await gerarSTL({ scadTemplate: design.scad_template, params: { ...params, modo: p.modo }, outFile: sp });
+        } catch (e) {
+          if (i === 0) throw e;
+          continue;
+        }
+        const tri = lerStl(await fsp.readFile(sp));
+        for (let k = 0; k < tri.length; k++) todos.push(tri[k]);
+        fsp.unlink(sp).catch(() => {});
+        fsp.unlink(sp.replace('.stl', '.scad')).catch(() => {});
+      }
+      await fsp.writeFile(stlPath, stlBinario(todos, nomeBase));
+    } else {
+      await gerarSTL({ scadTemplate: design.scad_template, params: { ...params, modo: 'tudo' }, outFile: stlPath });
+    }
     // altura da troca de cor: fixa (troca_cor_mm) ou lida de um parâmetro (troca_cor_param, p.ex. a espessura da base)
     const z = Number(cfg.troca_cor_param ? params[cfg.troca_cor_param] : cfg.troca_cor_mm);
-    const cores = partesCfg.map(p => `  • ${p.nome}: ${String(params[p.cor_param] ?? '').toUpperCase()}`);
+    const cores = partesCfg.map(p => `  • ${p.nome}: ${corParte(p, params).toUpperCase()}`);
     // cfg.texto_sem_ams (opcional): linhas próprias do modelo, quando não há troca de cor por
     // altura (p.ex. nome flexível: as cores são por letra, não por camada).
     const proprias = Array.isArray(cfg.texto_sem_ams) ? cfg.texto_sem_ams.map(String) : null;
@@ -188,12 +255,19 @@ export async function gerarMulticor({ design, params, base, nomeBase }) {
     fsp.unlink(stlPath).catch(() => {});
     fsp.unlink(stlPath.replace('.stl', '.scad')).catch(() => {});
     if (!tri.length) continue;
-    const cor = /^#[0-9a-f]{6}$/i.test(String(params[p.cor_param])) ? String(params[p.cor_param]) : '#FFFFFF';
+    const cor = corParte(p, params);
+    // agrupar_por_cor: partes com a mesma cor juntam-se numa só peça (um filamento do AMS)
+    const igual = cfg.agrupar_por_cor ? partes.find(q => q.cor.toUpperCase() === cor.toUpperCase()) : null;
+    if (igual) { for (let k = 0; k < tri.length; k++) igual.tri.push(tri[k]); continue; }
     partes.push({ nome: p.nome, cor, tri });
   }
   const p3mf = `${base}.3mf`;
   await fsp.writeFile(p3mf, await tresMf(partes, nomeBase));
-  return [{ name: `${nomeBase}.3mf`, path: p3mf }];
+  // multicor.ficheiros_extra: peças de uma só cor noutro ficheiro (p.ex. os parafusos do suporte)
+  const extra = Array.isArray(cfg.ficheiros_extra) && cfg.ficheiros_extra.length
+    ? await gerarFicheirosSeparados({ design, params, base: `${base}_extra`, lista: cfg.ficheiros_extra })
+    : [];
+  return [{ name: `${nomeBase}.3mf`, path: p3mf }, ...extra];
 }
 
 function cleanupFiles(files) {
@@ -228,6 +302,11 @@ export async function downloadStl(req, res) {
     if (designError || !design) {
       console.error('Design não encontrado:', designError);
       return res.status(404).send('DESIGN_NOT_FOUND');
+    }
+
+    // Modelos exclusivos para makers com licença comercial (lib/licenca.js)
+    if (design.requer_licenca_comercial && !(await temLicencaComercial(supabase, user.id))) {
+      return res.status(403).send('COMMERCIAL_LICENSE_REQUIRED');
     }
 
     // Verificar plano e limite de downloads
@@ -501,34 +580,43 @@ export async function downloadStl(req, res) {
         throw Object.assign(new Error('Carrega uma imagem/SVG.'), { status: 400 });
       }
       const vetorCL = await obterVetor(paramsNormalizados.image_path, paramsNormalizados);
-      const { r: rCL, geo: geoCL, corpoTris, tampaTris, formaTipo } = construirCaixaLuzLogo(vetorCL, paramsNormalizados);
+      const { r: rCL, geo: geoCL, corpoTris, tampaTris, formaTipo, divisao } = construirCaixaLuzLogo(vetorCL, paramsNormalizados);
 
-      const corpoPath = `${base}_corpo.stl`;
-      await fsp.writeFile(corpoPath, stlBinario(corpoTris, 'corpo'));
-      files.push({ name: 'corpo.stl', path: corpoPath });
-
-      if (tampaTris) {
-        const tampaPath = `${base}_tampa.stl`;
-        await fsp.writeFile(tampaPath, stlBinario(tampaTris, 'tampa'));
-        files.push({ name: 'tampa.stl', path: tampaPath });
-      }
-
-      if (rCL.parametros.modo === 'ams') {
-        const partes = rCL.pecas.map(pc => ({ nome: pc.nome, cor: pc.cor, tri: fatiasParaTriangulos(pc.fatias) }));
-        const mfPath = `${base}_frente.3mf`;
-        await fsp.writeFile(mfPath, await tresMf(partes, 'frente'));
-        files.push({ name: 'frente.3mf', path: mfPath });
-      } else {
-        for (const pc of rCL.pecas) {
-          const nomeF = rCL.pecas.length === 1 ? 'frente' : `frente_${pc.nome.replace(/\s+/g, '_')}${pc.solta ? `_${pc.cor.slice(1)}` : ''}`;
-          const p = `${base}_${nomeF}.stl`;
-          await fsp.writeFile(p, stlBinario(fatiasParaTriangulos(pc.fatias), pc.nome));
-          files.push({ name: `${nomeF}.stl`, path: p });
+      // Sem divisão: um bloco "inteiro" com tudo; com divisão: um conjunto de ficheiros por bloco
+      // (corpo_A1.stl, tampa_A1.stl, frente_A1…) — ver app/divisaoBlocos.js
+      const blocosCL = divisao?.ativo
+        ? divisao.blocos
+        : [{ id: '', corpoTris, tampaTris, pecas: rCL.pecas }];
+      for (const b of blocosCL) {
+        const suf = b.id ? `_${b.id}` : '';
+        if (b.corpoTris) {
+          const corpoPath = `${base}_corpo${suf}.stl`;
+          await fsp.writeFile(corpoPath, stlBinario(b.corpoTris, `corpo${suf}`));
+          files.push({ name: `corpo${suf}.stl`, path: corpoPath });
+        }
+        if (b.tampaTris) {
+          const tampaPath = `${base}_tampa${suf}.stl`;
+          await fsp.writeFile(tampaPath, stlBinario(b.tampaTris, `tampa${suf}`));
+          files.push({ name: `tampa${suf}.stl`, path: tampaPath });
+        }
+        if (!b.pecas.length) continue;
+        if (rCL.parametros.modo === 'ams') {
+          const partes = b.pecas.map(pc => ({ nome: pc.nome, cor: pc.cor, tri: fatiasParaTriangulos(pc.fatias) }));
+          const mfPath = `${base}_frente${suf}.3mf`;
+          await fsp.writeFile(mfPath, await tresMf(partes, `frente${suf}`));
+          files.push({ name: `frente${suf}.3mf`, path: mfPath });
+        } else {
+          for (const pc of b.pecas) {
+            const nomeF = (rCL.pecas.length === 1 ? 'frente' : `frente_${pc.nome.replace(/\s+/g, '_')}${pc.solta ? `_${pc.cor.slice(1)}` : ''}`) + suf;
+            const p = `${base}_${nomeF}.stl`;
+            await fsp.writeFile(p, stlBinario(fatiasParaTriangulos(pc.fatias), pc.nome));
+            files.push({ name: `${nomeF}.stl`, path: p });
+          }
         }
       }
 
       const guiaPath = `${base}_guia.txt`;
-      await fsp.writeFile(guiaPath, guiaCaixaLuzLogo(rCL, geoCL, formaTipo), 'ascii');
+      await fsp.writeFile(guiaPath, guiaCaixaLuzLogo(rCL, geoCL, formaTipo, divisao), 'ascii');
       files.push({ name: 'guia_caixa_luz_logo.txt', path: guiaPath });
     } else if (isCaixaLuzNeon) {
       // Caixa de Luz — Canal de Neon: segue uma linha (nome/traço ou SVG a
@@ -543,9 +631,13 @@ export async function downloadStl(req, res) {
       const vetorN = vetorizarLinhasSvg(Buffer.from(await svgData.arrayBuffer()));
       const resN = construirCaixaLuzNeon(vetorN, paramsNormalizados);
 
-      const canalPath = `${base}_canal.stl`;
-      await fsp.writeFile(canalPath, stlBinario(resN.tris, 'canal'));
-      files.push({ name: 'canal.stl', path: canalPath });
+      // com divisão em blocos (app/divisaoBlocos.js): canal_A1.stl, canal_B1.stl, …
+      for (const b of resN.divisao?.ativo ? resN.divisao.blocos : [{ id: '', tris: resN.tris }]) {
+        const suf = b.id ? `_${b.id}` : '';
+        const canalPath = `${base}_canal${suf}.stl`;
+        await fsp.writeFile(canalPath, stlBinario(b.tris, `canal${suf}`));
+        files.push({ name: `canal${suf}.stl`, path: canalPath });
+      }
 
       const guiaPath = `${base}_guia.txt`;
       await fsp.writeFile(guiaPath, guiaCaixaLuzNeon(resN), 'ascii');
@@ -625,6 +717,7 @@ export async function downloadStl(req, res) {
         const litoTxt = buildLitofaniaTxt({
           curva: familiaLower === 'litofania-curva',
           esfera: familiaLower === 'litofania-esfera',
+          geoEsfera: familiaLower === 'litofania-esfera' ? esferaGeometria(paramsNormalizados) : null,
           diametro: Number(paramsNormalizados.diametro_mm ?? 80),
           furoLed:  Number(paramsNormalizados.furo_led_mm ?? 40),
           larguraMm: Number(paramsNormalizados.largura_mm ?? 150),
@@ -722,6 +815,9 @@ export async function downloadStl(req, res) {
         });
         files.push({ name: 'tampa_traseira.stl', path: trasPath });
       }
+    } else if (Array.isArray(design.generation_schema?.ficheiros) && design.generation_schema.ficheiros.length && design.scad_template) {
+      // Várias peças em ficheiros separados (p.ex. suporte + parafusos) → ZIP
+      files.push(...await gerarFicheirosSeparados({ design, params: paramsNormalizados, base, lista: design.generation_schema.ficheiros }));
     } else {
       // Pet-tags e outros — gera diretamente sem modo
       const stlPath = `${base}.stl`;
