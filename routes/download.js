@@ -14,7 +14,8 @@ import { buildHueforgeTxt }   from './gerar-stl-pro.js';
 import { buildLitofaniaTxt } from '../app/litofania-guia.js';
 import { gerarParedesCubo, cuboBaseScad, cuboTampaScad } from '../app/litofaniaCubo.js';
 import { caixaLuzGeometria, caixaLuzBaseScad, guiaCaixaLuz } from '../app/litofaniaCaixaLuz.js';
-import { gerarTermoformagem, guiaTermoformagem } from '../app/termoformagem.js';
+import { gerarTermoformagem, guiaTermoformagem, glifoDeOpentype, fonteTermo } from '../app/termoformagem.js';
+import opentype from 'opentype.js';
 import { tipoDesign } from '../lib/tipoDesign.js';
 import { GERADORES_ILUMINARIA, gerarIluminaria, trisParaStl } from '../app/iluminarias.js';
 import { scadVars }           from '../lib/scad.js';
@@ -268,6 +269,18 @@ export async function gerarMulticor({ design, params, base, nomeBase }) {
     ? await gerarFicheirosSeparados({ design, params, base: `${base}_extra`, lista: cfg.ficheiros_extra })
     : [];
   return [{ name: `${nomeBase}.3mf`, path: p3mf }, ...extra];
+}
+
+// Fontes do texto na rede do enfeite termoformado (app/termoformagem.js: FONTES_TERMO)
+const fontesTermo = new Map();
+function glifoFonteTermo(id) {
+  const f = fonteTermo(id);
+  if (!fontesTermo.has(f.ttf)) {
+    const dir = process.env.FONTS_DIR || path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'fonts');
+    const buf = fs.readFileSync(path.join(dir, f.ttf));
+    fontesTermo.set(f.ttf, glifoDeOpentype(opentype.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))));
+  }
+  return fontesTermo.get(f.ttf);
 }
 
 function cleanupFiles(files) {
@@ -561,7 +574,21 @@ export async function downloadStl(req, res) {
         }
         vetor = await obterVetor(paramsNormalizados.image_path, paramsNormalizados);
       }
-      const rt = gerarTermoformagem(vetor, paramsNormalizados, { final: true, modelo: tipo === 'termoformagem-enfeite' ? 'enfeite' : null });
+      // Enfeite: texto ou SVG na rede de cada metade (marca_a_* / marca_b_*)
+      const marcas = {};
+      if (tipo === 'termoformagem-enfeite') {
+        for (const lado of ['a', 'b']) {
+          const t = paramsNormalizados[`marca_${lado}_tipo`];
+          if (t === 'texto' && String(paramsNormalizados[`marca_${lado}_texto`] ?? '').trim()) {
+            marcas[lado] = { glifo: glifoFonteTermo(paramsNormalizados[`marca_${lado}_fonte`]) };
+          } else if (t === 'svg') {
+            const ip = paramsNormalizados[`marca_${lado}_image_path`];
+            validarCaminhoImagem(ip, user.id);
+            marcas[lado] = { vetor: await obterVetor(ip, { num_cores: 1, remover_fundo: 1, tolerancia: 40 }) };
+          }
+        }
+      }
+      const rt = gerarTermoformagem(vetor, paramsNormalizados, { final: true, modelo: tipo === 'termoformagem-enfeite' ? 'enfeite' : null, marcas });
       for (const pc of rt.pecas) {
         const pPath = `${base}_${pc.ficheiro}`;
         await fsp.writeFile(pPath, trisParaStl(pc.tris));

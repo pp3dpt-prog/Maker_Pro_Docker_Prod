@@ -6,19 +6,26 @@
  * Dois modelos (params.modelo, ou o gerador do design):
  *
  *  • "kit" (gerador termoformagem-molde) — kit de molde para folha de plástico comprada
- *    (PETG/PVC/acetato): molde macho, molde fêmea (com ventilação) e moldura em 2 peças
+ *    (PETG/PVC/acetato): molde macho, molde fêmea e moldura em 2 peças
  *    (com pinos) para prender a folha. A forma vem de uma imagem/SVG carregada ou de uma
  *    forma pronta (app/formasTermo.js). Com imagem a várias cores, as cores (menos a de fundo)
  *    podem sair em RELEVO por cima da forma.
  *
  *  • "enfeite" (gerador termoformagem-enfeite) — enfeite em 2 metades iguais, com a folha
  *    IMPRESSA em rede (malha hexagonal) e um contorno liso para unir à outra metade: moldes em
- *    cúpula, duas folhas (A com rosca, B com furo passante, na lingueta de cima) e o parafuso
- *    com argola que as une e serve para pendurar — uma peça só.
+ *    cúpula e duas folhas. No topo, cada folha tem MEIO GARGALO roscado (meio cilindro deitado,
+ *    face plana na mesa): com as metades costas com costas formam um gargalo inteiro, onde
+ *    enrosca a tampa (rosca fêmea) com argola — junta as duas metades e serve para pendurar.
+ *    Em baixo, uma DOBRADIÇA de encaixe: cada folha acaba num "nó" (cilindro deitado, impresso
+ *    com a folha) e uma peça à parte, com dois furos paralelos, encaixa nos dois nós — tirando a
+ *    tampa, as metades abrem por cima como uma concha; se a peça partir, imprime-se outra.
  *
  * Geometria em "fatias" (regiões 2D do Clipper extrudidas em z — vetorGeom.js:
  * fatiasParaTriangulos). Inclinações e cúpulas são aproximadas por muitas fatias finas (o mesmo
  * "staircase" com que o slicer imprime superfícies inclinadas).
+ *
+ * Uso MANUAL: a folha aquece-se com um secador/soprador e os dois moldes prensam-se à mão —
+ * não há vácuo, por isso os moldes não têm furos de ventilação.
  *
  * Molde fêmea: imprime-se com a cavidade virada para cima e depois VIRA-SE por cima do macho
  * (rotação de 180° em torno do eixo Y: x → −x, z → −z). Por isso a cavidade é o macho
@@ -95,6 +102,8 @@ export const GERADOR_ENFEITE = 'termoformagem-enfeite';
 
 /** Rosca do parafuso/porca do enfeite (mm). Impressa de pé: aguenta bem em PLA/PETG. */
 export const ROSCA = { dMaior: 8, passo: 2, prof: 1.0, folga: 0.25, seg: 64 };
+/** Rosca do gargalo do enfeite (meio gargalo em cada metade) e da tampa com argola. */
+export const ROSCA_GARGALO = { dMaior: 12, passo: 2, prof: 1.0, folga: 0.3, seg: 96 };
 
 export function termoGeometria(p, modeloForcado = null) {
   const modelo = modeloForcado ?? (p?.modelo === 'enfeite' ? 'enfeite' : 'kit');
@@ -116,14 +125,190 @@ export function termoGeometria(p, modeloForcado = null) {
     pinos: liga(p?.pinos, true),
     molduraLargMm: num(p?.moldura_largura_mm, 18, 10, 35),
     molduraEspMm: num(p?.espessura_moldura_mm, 4, 2, 8),
-    furoVentMm: num(p?.furo_ventilacao_mm, 1.2, 0.8, 2),
-    passoVentMm: num(p?.espaco_ventilacao_mm, 8, 4, 15),
     // enfeite
     abaMm: num(p?.aba_mm, 6, 3, 15),                             // contorno liso da folha (união das metades)
     celulaMm: num(p?.celula_mm, 6, 3, 15),                       // malha hexagonal da folha
     hasteMm: num(p?.haste_mm, 1.2, 0.8, 3),
     bossMm: num(p?.altura_rosca_mm, 5, 3, 10),                   // altura do reforço da rosca na lingueta
+    dobradica: enfeite ? liga(p?.dobradica, true) : false,       // dobradiça de encaixe em baixo (nós + peça)
+    gargaloMm: num(p?.gargalo_mm, 9, 6, 15),                     // comprimento roscado do gargalo (= fundo da tampa)
+    bordaMarcaMm: num(p?.marca_borda_mm, 0.5, 0, 3),             // contorno cheio à volta do texto/SVG na rede
+    marcaA: enfeite ? marcaCfg(p, 'a') : null,                   // texto/SVG na rede da metade A
+    marcaB: enfeite ? marcaCfg(p, 'b') : null,                   // … e da metade B
   };
+}
+
+// ── Texto / SVG na rede (enfeite) ───────────────────────────────────────────
+
+/**
+ * Fontes do texto na rede: só as que existem nos DOIS lados — .ttf no backend (fonts/) e
+ * typeface .json no frontend (public/fonts/, gerado do mesmo .ttf por scripts/download-fonts.mjs).
+ */
+export const FONTES_TERMO = [
+  { id: 'Lobster', nome: 'Lobster', ttf: 'Lobster-Regular.ttf', json: 'Lobster' },
+  { id: 'Pacifico', nome: 'Pacifico', ttf: 'Pacifico-Regular.ttf', json: 'Pacifico' },
+  { id: 'Chewy', nome: 'Chewy', ttf: 'Chewy-Regular.ttf', json: 'Chewy' },
+  { id: 'Luckiest Guy', nome: 'Luckiest Guy', ttf: 'LuckiestGuy-Regular.ttf', json: 'Luckiest_Guy' },
+  { id: 'Sigmar One', nome: 'Sigmar One', ttf: 'SigmarOne-Regular.ttf', json: 'Sigmar_One' },
+  { id: 'Baloo 2', nome: 'Baloo 2', ttf: 'Baloo2-SemiBold.ttf', json: 'Baloo2' },
+  { id: 'Anton', nome: 'Anton', ttf: 'Anton-Regular.ttf', json: 'Anton' },
+  { id: 'Oswald', nome: 'Oswald', ttf: 'Oswald-Bold.ttf', json: 'Oswald_Bold' },
+  { id: 'Open Sans', nome: 'Open Sans', ttf: 'OpenSans-Regular.ttf', json: 'Open_Sans' },
+  { id: 'Racing Sans One', nome: 'Racing Sans One', ttf: 'RacingSansOne-Regular.ttf', json: 'Racing_Sans_One' },
+  { id: 'Gloria Hallelujah', nome: 'Gloria Hallelujah', ttf: 'GloriaHallelujah.ttf', json: 'Gloria_Hallelujah' },
+  { id: 'Amarante', nome: 'Amarante', ttf: 'Amarante-Regular.ttf', json: 'Amarante' },
+  { id: 'Aladin', nome: 'Aladin', ttf: 'Aladin-Regular.ttf', json: 'Aladin' },
+  { id: 'Press Start 2P', nome: 'Press Start 2P', ttf: 'PressStart2P-Regular.ttf', json: 'Press_Start_2P' },
+];
+export const FONTE_TERMO_PADRAO = 'Lobster';
+export const fonteTermo = (id) => FONTES_TERMO.find(f => f.id === id) ?? FONTES_TERMO.find(f => f.id === FONTE_TERMO_PADRAO);
+
+/** Configuração do texto/SVG de uma metade ('a' ou 'b'), a partir dos params marca_<lado>_*. */
+function marcaCfg(p, lado) {
+  const k = (n) => p?.[`marca_${lado}_${n}`];
+  const tipo = k('tipo') === 'texto' ? 'texto' : k('tipo') === 'svg' ? 'svg' : 'nenhum';
+  return {
+    tipo,
+    texto: String(k('texto') ?? '').replace(/\r/g, '').split('\n').slice(0, 3).map(l => l.slice(0, 30)).join('\n'),
+    fonte: fonteTermo(k('fonte')).id,
+    tamanhoMm: num(k('tamanho_mm'), 16, 5, 80),
+    larguraMm: num(k('largura_mm'), 40, 5, 200),
+    xMm: num(k('x_mm'), 0, -100, 100),
+    yMm: num(k('y_mm'), 0, -100, 100),
+    rotGraus: num(k('rot'), 0, -180, 180),
+    imagePath: typeof k('image_path') === 'string' ? k('image_path') : null,
+  };
+}
+
+/** Achata comandos de contorno (M/L/Q/C/Z, unidades do em, y para cima) em anéis de pontos. */
+function comandosParaAneis(cmds, ox, oy, esc, passos) {
+  const aneis = [];
+  let anel = null, x = 0, y = 0;
+  const pt = (px, py) => anel.push(P(ox + px * esc, oy + py * esc));
+  for (const c of cmds) {
+    if (c.type === 'M') { if (anel && anel.length > 2) aneis.push(anel); anel = []; x = c.x; y = c.y; pt(x, y); continue; }
+    if (!anel) { anel = []; pt(x, y); }
+    if (c.type === 'L') { x = c.x; y = c.y; pt(x, y); }
+    else if (c.type === 'Q') {
+      for (let i = 1; i <= passos; i++) {
+        const t = i / passos, u = 1 - t;
+        pt(u * u * x + 2 * u * t * c.x1 + t * t * c.x, u * u * y + 2 * u * t * c.y1 + t * t * c.y);
+      }
+      x = c.x; y = c.y;
+    } else if (c.type === 'C') {
+      for (let i = 1; i <= passos; i++) {
+        const t = i / passos, u = 1 - t;
+        pt(u * u * u * x + 3 * u * u * t * c.x1 + 3 * u * t * t * c.x2 + t * t * t * c.x,
+          u * u * u * y + 3 * u * u * t * c.y1 + 3 * u * t * t * c.y2 + t * t * t * c.y);
+      }
+      x = c.x; y = c.y;
+    } else if (c.type === 'Z') { if (anel.length > 2) aneis.push(anel); anel = null; }
+  }
+  if (anel && anel.length > 2) aneis.push(anel);
+  return aneis;
+}
+
+/**
+ * Texto → regiões Clipper (mm). `glifo(ch)` devolve { avanco, cmds } em unidades do em (y para
+ * cima) ou null se a fonte não tiver o carácter. Até 3 linhas, centradas; sem kerning (igual nos
+ * dois lados: backend com opentype.js + .ttf, frontend com o .json typeface).
+ */
+export function textoParaPaths(texto, tamanhoMm, glifo, final = true) {
+  const passos = final ? 10 : 5;
+  const linhas = String(texto ?? '').split('\n').map(l => l.trim()).filter(Boolean);
+  if (!linhas.length) return [];
+  const espaco = glifo(' ')?.avanco ?? 0.3;
+  const largura = (l) => [...l].reduce((s, ch) => s + (glifo(ch)?.avanco ?? espaco), 0);
+  const entre = 1.15;                                        // distância entre linhas (em)
+  const aneis = [];
+  linhas.forEach((l, i) => {
+    let x = -largura(l) / 2;
+    const y = ((linhas.length - 1) / 2 - i) * entre;
+    for (const ch of l) {
+      const gl = glifo(ch);
+      if (gl?.cmds?.length) aneis.push(...comandosParaAneis(gl.cmds, 0, 0, tamanhoMm, passos).map(a => a.map(q => ({ X: q.X + Math.round(x * tamanhoMm * ESC), Y: q.Y + Math.round(y * tamanhoMm * ESC) }))));
+      x += gl?.avanco ?? espaco;
+    }
+  });
+  return uniao(aneis, [], FILL_NZ);
+}
+
+/** Fonte typeface .json (frontend, public/fonts) → glifo(ch). "q x1 y1 x y", "b x1 y1 x2 y2 x y". */
+export function glifoDeTypeface(data) {
+  const res = data?.resolution || 1000;
+  const cache = new Map();
+  return (ch) => {
+    if (cache.has(ch)) return cache.get(ch);
+    const gl = data?.glyphs?.[ch];
+    let r = null;
+    if (gl) {
+      const t = String(gl.o ?? '').trim().split(/\s+/).filter(Boolean);
+      const cmds = [];
+      let i = 0;
+      const n = () => Number(t[i++]) / res;
+      while (i < t.length) {
+        const op = t[i++];
+        if (op === 'm') cmds.push({ type: 'M', x: n(), y: n() });
+        else if (op === 'l') cmds.push({ type: 'L', x: n(), y: n() });
+        else if (op === 'q') cmds.push({ type: 'Q', x1: n(), y1: n(), x: n(), y: n() });
+        else if (op === 'b') cmds.push({ type: 'C', x1: n(), y1: n(), x2: n(), y2: n(), x: n(), y: n() });
+        else if (op === 'z') cmds.push({ type: 'Z' });
+      }
+      r = { avanco: (gl.ha ?? 0) / res, cmds };
+    }
+    cache.set(ch, r);
+    return r;
+  };
+}
+
+/** Fonte opentype.js (backend, .ttf em fonts/) → glifo(ch). glyph.path está em unidades da fonte, y para cima. */
+export function glifoDeOpentype(font) {
+  const k = 1 / font.unitsPerEm;
+  const cache = new Map();
+  return (ch) => {
+    if (cache.has(ch)) return cache.get(ch);
+    let r = null;
+    if (font.hasChar(ch)) {
+      const gl = font.charToGlyph(ch);
+      const cmds = (gl.path?.commands ?? []).map(c => (c.type === 'Z' ? { type: 'Z' } : {
+        type: c.type, x: c.x * k, y: c.y * k,
+        ...(c.x1 !== undefined ? { x1: c.x1 * k, y1: c.y1 * k } : {}),
+        ...(c.x2 !== undefined ? { x2: c.x2 * k, y2: c.y2 * k } : {}),
+      }));
+      r = { avanco: (gl.advanceWidth ?? 0) * k, cmds };
+    }
+    cache.set(ch, r);
+    return r;
+  };
+}
+
+/** SVG/imagem vetorizada → regiões Clipper (mm), com a largura pedida. */
+export function svgParaPaths(vetor, larguraMm) {
+  if (!vetor?.silhueta?.length) return [];
+  const bb = vetor.ancoras?.bbox;
+  const larguraPx = bb ? Math.max(1, bb[2] - bb[0] + 1) : vetor.w;
+  return uniao(aneisParaPaths(vetor.silhueta, larguraMm / larguraPx, vetor.h), [], FILL_EO);
+}
+
+/** Centra no (0,0), roda e desloca para (x, y) — coordenadas da folha (centro da forma). */
+function posicionarMarca(paths, cfg) {
+  if (!paths.length) return [];
+  const { minX, minY, maxX, maxY } = bbox(paths);
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  const a = (cfg.rotGraus * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a);
+  return paths.map(q => q.map(pt => {
+    const x = pt.X / ESC - cx, y = pt.Y / ESC - cy;
+    return P(cfg.xMm + x * co - y * si, cfg.yMm + x * si + y * co);
+  }));
+}
+
+/** Regiões (mm) do texto/SVG de uma metade, já posicionadas; [] se não houver. */
+function marcaDaMetade(cfg, fontes, final) {
+  if (!cfg || cfg.tipo === 'nenhum') return [];
+  let bruto = [];
+  if (cfg.tipo === 'texto' && cfg.texto.trim() && fontes?.glifo) bruto = textoParaPaths(cfg.texto, cfg.tamanhoMm, fontes.glifo, final);
+  else if (cfg.tipo === 'svg' && fontes?.vetor) bruto = svgParaPaths(fontes.vetor, cfg.larguraMm);
+  return posicionarMarca(bruto, cfg);
 }
 
 // ── Silhueta ────────────────────────────────────────────────────────────────
@@ -225,39 +410,6 @@ function pontosNoContorno(paths, passo) {
   return out;
 }
 
-/**
- * Ventilação da fêmea (coordenadas do MACHO; a fêmea espelha-as): colunas verticais de furos
- * finos. Grelha dentro da forma + uma fiada ao longo das arestas de cima (onde o ar fica preso
- * nos cantos) e à volta do relevo.
- */
-function pontosVentilacao(sil, forma, g) {
-  const r = g.furoVentMm / 2;
-  const dentro = offset(sil, -(g.furoVentMm + r));
-  if (!dentro.length) return [];
-  const pts = [];
-  const { minX, minY, maxX, maxY } = bbox(sil);
-  const nx = Math.floor((maxX - minX) / g.passoVentMm), ny = Math.floor((maxY - minY) / g.passoVentMm);
-  const x0 = (minX + maxX) / 2 - (nx / 2) * g.passoVentMm, y0 = (minY + maxY) / 2 - (ny / 2) * g.passoVentMm;
-  for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) pts.push([x0 + i * g.passoVentMm, y0 + j * g.passoVentMm]);
-  // fiada nas arestas do topo da forma e do relevo (cantos fundos da cavidade da fêmea)
-  const corpo = forma.fatias.filter(f => f.zm <= g.alturaMm);
-  const topo = corpo.length ? corpo[corpo.length - 1].regiao : [];
-  const arestas = [offset(topo, -(r + 0.6))];
-  const rel = forma.fatias.filter(f => f.zm > g.alturaMm);
-  if (rel.length) arestas.push(offset(rel[rel.length - 1].regiao, -(r + 0.4)));
-  for (const a of arestas) pts.push(...pontosNoContorno(a, Math.max(3, g.passoVentMm * 0.6)));
-  const dentroPt = (x, y) => dentro.some(poly => C.Clipper.PointInPolygon(P(x, y), poly) !== 0);
-  // sem furos colados uns aos outros
-  const escolhidos = [];
-  const minD2 = (g.furoVentMm * 2.2) ** 2;
-  for (const [x, y] of pts) {
-    if (!dentroPt(x, y)) continue;
-    if (escolhidos.some(([a, b]) => (a - x) ** 2 + (b - y) ** 2 < minD2)) continue;
-    escolhidos.push([x, y]);
-  }
-  return escolhidos;
-}
-
 // ── Peças ───────────────────────────────────────────────────────────────────
 
 const PINO_D = 5, PINO_FOLGA = 0.6, PINO_MARGEM = 7;
@@ -266,7 +418,7 @@ const PINO_D = 5, PINO_FOLGA = 0.6, PINO_MARGEM = 7;
  * Macho + fêmea para uma silhueta. `extras`: regiões que têm de caber na base (lingueta do
  * enfeite); `bolsas`: círculos [x, y, r] (coords do macho) a furar na fêmea (reforço da rosca).
  */
-function moldes(sil, relevo, g, final, { extras = [], bolsas = [] } = {}) {
+function moldes(sil, relevo, g, final, { extras = [], bolsas = [], bolsasReg = [], yCorte = null } = {}) {
   const forma = fatiasForma(sil, relevo, g, final);
   const Hf = forma.alturaTotal;
   const margem2d = uniao(offset(sil, g.contornoMm, 0.2), extras);
@@ -274,8 +426,11 @@ function moldes(sil, relevo, g, final, { extras = [], bolsas = [] } = {}) {
   const m = g.pinos ? PINO_MARGEM + PINO_D : 2;
   // base retangular SIMÉTRICA (para o espelho da fêmea coincidir com o macho)
   const hx = Math.max(Math.abs(bb.minX), Math.abs(bb.maxX)) + m, hy = Math.max(Math.abs(bb.minY), Math.abs(bb.maxY)) + m;
-  const base = retangulo(-hx, -hy, hx, hy);
-  const pinos = g.pinos ? [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => [sx * (hx - PINO_MARGEM), sy * (hy - PINO_MARGEM)]) : [];
+  // yCorte: a base acaba logo abaixo da forma (enfeite com dobradiça — a tira e a outra folha
+  // saem pelo lado de baixo do molde, sem ficarem debaixo da fêmea)
+  const yBase = yCorte ?? -hy;
+  const base = retangulo(-hx, yBase, hx, hy);
+  const pinos = g.pinos ? [[-1, yBase + PINO_MARGEM], [1, yBase + PINO_MARGEM], [1, hy - PINO_MARGEM], [-1, hy - PINO_MARGEM]].map(([sx, y]) => [sx * (hx - PINO_MARGEM), y]) : [];
   const alturaPino = g.espChapaMm + 3;
 
   // Macho
@@ -284,18 +439,17 @@ function moldes(sil, relevo, g, final, { extras = [], bolsas = [] } = {}) {
   if (pinos.length) macho.push({ z0: g.espBaseMm, z1: g.espBaseMm + alturaPino, regiao: uniao(pinos.map(([x, y]) => circulo(x, y, PINO_D / 2, 32))) });
 
   // Fêmea (coordenadas da fêmea = macho espelhado em x; z invertido na forma)
-  const vent = pontosVentilacao(sil, forma, g);
   const furos = uniao([
-    ...vent.map(([x, y]) => circulo(-x, y, g.furoVentMm / 2, 12)),
     ...pinos.map(([x, y]) => circulo(-x, y, (PINO_D + PINO_FOLGA) / 2, 32)),
     ...bolsas.map(([x, y, r]) => circulo(-x, y, r, 32)),
+    ...espelhoX(bolsasReg),
   ]);
   const femea = [{ z0: 0, z1: g.espBaseMm, regiao: diferenca(base, furos) }];
   for (const f of forma.fatias) {
     const cavidade = espelhoX(offset(f.regiao, g.espChapaMm));
     femea.push({ z0: g.espBaseMm + (Hf - f.z1), z1: g.espBaseMm + (Hf - f.z0), regiao: diferenca(diferenca(base, cavidade), furos) });
   }
-  return { macho, femea, forma, base, hx, hy, Hf, nVent: vent.length, alturaPino };
+  return { macho, femea, forma, base, hx, hy, Hf, alturaPino };
 }
 
 /** Moldura em 2 peças (baixo com pinos, cima com furos) que prende a folha comprada. */
@@ -378,44 +532,212 @@ function malhaHex(zona, g) {
   return dentro.filter(q => Math.abs(C.Clipper.Area(q)) > 0.6 * rHex * rHex * ESC * ESC);
 }
 
-/** Lingueta de cima da folha (onde fica a rosca): região + centro do reforço. */
-function lingueta(sil, g) {
+/**
+ * Lingueta da folha (onde fica a rosca/furo da união): região + centro do reforço.
+ * `lado` 'cima' (com o parafuso de argola, para pendurar) ou 'baixo' (2.ª união).
+ */
+function lingueta(sil, g, lado = 'cima') {
+  const cima = lado === 'cima';
+  const bb = bbox(sil);
+  const yExt = cima ? bb.maxY : bb.minY;
+  const rBoss = ROSCA.dMaior / 2 + 2.6;
+  // pontos a menos de 0,5 mm do extremo (topo ou fundo)
+  const pts = [];
+  for (const q of sil) for (const p of q) if (cima ? p.Y / ESC >= yExt - 0.5 : p.Y / ESC <= yExt + 0.5) pts.push(p.X / ESC);
+  let xt = pts.length ? pts.reduce((a, b) => a + b, 0) / pts.length : 0;
+  const dentro = (x, y) => sil.some(poly => C.Clipper.PointInPolygon(P(x, y), poly) !== 0);
+  if (!cima && pts.length && Math.max(...pts) - Math.min(...pts) > 2 * rBoss && !dentro(xt, yExt + 1)) {
+    // fundo com várias pontas (pernas da estrela…) e um vão no meio: a ponta mais perto do centro
+    // (num fundo direito — quadrado, presente… — fica ao meio)
+    const x0 = [...pts].sort((a, b) => Math.abs(a) - Math.abs(b) || a - b)[0];
+    const perto = pts.filter(x => Math.abs(x - x0) <= rBoss);
+    xt = perto.reduce((a, b) => a + b, 0) / perto.length;
+  }
+  const s = cima ? 1 : -1;
+  const cy = yExt + s * (g.abaMm + rBoss + 0.5);
+  const regiao = uniao([retangulo(xt - rBoss, Math.min(yExt - s * 2, cy), xt + rBoss, Math.max(yExt - s * 2, cy))[0], circulo(xt, cy, rBoss, 48)]);
+  return { regiao, cx: xt, cy, rBoss, lado };
+}
+/** A mesma lingueta vista na metade B (espelho em x). */
+const espelharLig = (l) => ({ ...l, regiao: espelhoX(l.regiao), cx: -l.cx });
+
+// ── Gargalo roscado (meio em cada metade) e tampa com argola ────────────────
+
+/**
+ * Gargalo no topo da forma, eixo vertical (y) no plano onde as metades encostam.
+ * Referencial "da junta": x/y da metade A, z = 0 no plano da junta (= mesa da folha A), +z para
+ * fora da metade A. A folha B, no seu próprio referencial, é (x, y, z) → (−x, y, −z).
+ */
+function gargalo(sil, g) {
+  const RG = ROSCA_GARGALO;
   const { maxY } = bbox(sil);
-  // meio do topo da forma (média dos pontos a menos de 0,5 mm do ponto mais alto)
   let sx = 0, n = 0;
   for (const q of sil) for (const p of q) if (p.Y / ESC >= maxY - 0.5) { sx += p.X / ESC; n++; }
-  const xt = n ? sx / n : 0;
-  const rBoss = ROSCA.dMaior / 2 + 2.6;
-  const cy = maxY + g.abaMm + rBoss + 0.5;
-  const regiao = uniao([retangulo(xt - rBoss, maxY - 2, xt + rBoss, cy)[0], circulo(xt, cy, rBoss, 48)]);
-  return { regiao, cx: xt, cy, rBoss };
+  const cx = n ? sx / n : 0;
+  const rM = RG.dMaior / 2 - 0.1;                       // raio exterior da rosca macho
+  const yA = maxY + g.abaMm;                            // fim do contorno liso
+  const y0 = yA - Math.min(3, g.abaMm * 0.6);           // o gargalo começa dentro do contorno liso
+  const yTampa = yA + 0.5;                              // boca da tampa quando apertada
+  const y1 = yTampa + g.gargaloMm - 0.6;                // ponta do gargalo (fica aquém do fundo da tampa)
+  // ponte lisa entre a forma e o gargalo (pontas, decotes…)
+  const regiao = retangulo(cx - rM, maxY - 2, cx + rM, y0 + 0.5);
+  const pegada = retangulo(cx - rM - 0.1, y0, cx + rM + 0.1, y1);   // projeção do gargalo na mesa
+  return { cx, rM, yA, y0, y1, yTampa, regiao, pegada };
 }
 
-function folhaEmRede(sil, g, lig, comRosca, final) {
-  const contorno = uniao(offset(sil, g.abaMm, 0.1), lig.regiao);
-  const furosRede = malhaHex(offset(sil, -g.hasteMm * 0.5), g);
-  const t = g.espChapaMm;
-  const furoLiso = [circulo(lig.cx, lig.cy, ROSCA.dMaior / 2 + 0.4, 48)];
-  const out = [];
-  const corpo = diferenca(contorno, furosRede);
-  if (comRosca) {
-    // folha e reforço com furo roscado (fatias finas para seguir a hélice)
-    const zonaRosca = [circulo(lig.cx, lig.cy, lig.rBoss, 48)];
-    out.push({ z0: 0, z1: t, regiao: diferenca(corpo, zonaRosca) });
-    for (const f of fatiasFuroRosca(lig.cx, lig.cy, 0, t + g.bossMm, final)) {
-      out.push({ z0: f.z0, z1: f.z1, regiao: diferenca(zonaRosca, f.furo) });
+/**
+ * Fatias do gargalo roscado entre zIni e zFim (referencial da junta). Ângulo da hélice medido como
+ * na tampa (ver tampaArgola): eixo da tampa = +y, x_tampa = x − cx, y_tampa = −z.
+ */
+function fatiasGargalo(gg, zIni, zFim, final) {
+  const RG = ROSCA_GARGALO;
+  const dz = final ? 0.25 : 0.6, dy = final ? 0.12 : 0.4;
+  const nz = Math.max(1, Math.ceil((zFim - zIni) / dz));
+  const ny = Math.max(2, Math.ceil((gg.y1 - gg.y0) / dy));
+  const raio = (th, y) => {
+    const chanfro = Math.max(0, y - (gg.y1 - 0.8));
+    return raioRosca(th, y - gg.yTampa, gg.rM - chanfro, RG);
+  };
+  const extensao = (zm, y, sgn) => {
+    let rho = gg.rM;
+    for (let k = 0; k < 5; k++) {
+      const dx = Math.sqrt(Math.max(0, rho * rho - zm * zm));
+      rho = raio(Math.atan2(-zm, sgn * dx), y);
     }
-  } else {
-    out.push({ z0: 0, z1: t, regiao: diferenca(corpo, furoLiso) });
-    out.push({ z0: t, z1: t + g.bossMm, regiao: diferenca([circulo(lig.cx, lig.cy, lig.rBoss, 48)], furoLiso) });
+    return Math.sqrt(Math.max(0, rho * rho - zm * zm));
+  };
+  const out = [];
+  for (let i = 0; i < nz; i++) {
+    const z0 = zIni + ((zFim - zIni) * i) / nz, z1 = zIni + ((zFim - zIni) * (i + 1)) / nz, zm = (z0 + z1) / 2;
+    const dir = [], esq = [];
+    for (let j = 0; j <= ny; j++) {
+      const y = gg.y0 + ((gg.y1 - gg.y0) * j) / ny;
+      dir.push(P(gg.cx + extensao(zm, y, 1), y));
+      esq.push(P(gg.cx - extensao(zm, y, -1), y));
+    }
+    const regiao = uniao([[...dir, ...esq.reverse()]]);
+    if (regiao.length && area(regiao) > 0.05) out.push({ z0, z1, regiao });
   }
   return out;
 }
 
-/** Parafuso com argola (de pé: cabeça e argola deitadas na mesa, haste roscada para cima). */
-function parafusoArgola(g, final) {
+/** Meio gargalo de uma folha, no referencial dessa folha (A: tal e qual; B: espelhado). */
+function meioGargalo(gg, ladoB, final) {
+  if (!ladoB) return fatiasGargalo(gg, 0, gg.rM, final);
+  return fatiasGargalo(gg, -gg.rM, 0, final).map(f => ({ z0: -f.z1, z1: -f.z0, regiao: espelhoX(f.regiao) }));
+}
+
+/**
+ * Tampa com rosca fêmea e argola — junta as duas metades no gargalo e serve para pendurar.
+ * Imprime-se de pé com a boca para baixo (a rosca interior não precisa de suportes; o teto faz
+ * ponte) e a argola por cima, em pé. Referencial: boca em z = 0, eixo +z.
+ */
+function tampaArgola(g, final) {
+  const RG = ROSCA_GARGALO;
+  const rFuro = RG.dMaior / 2 + RG.folga;
+  const rExt = rFuro + 2.6;
+  const Lr = g.gargaloMm;                                   // fundo roscado
+  const teto = 2.4;
+  const out = [];
+  const dz = final ? 0.2 : 0.6;
+  const n = Math.max(1, Math.ceil(Lr / dz));
+  for (let i = 0; i < n; i++) {
+    const a = (Lr * i) / n, b = (Lr * (i + 1)) / n, zm = (a + b) / 2;
+    const entrada = Math.max(0, 0.8 - zm);                  // boca chanfrada
+    out.push({ z0: a, z1: b, regiao: diferenca([circulo(0, 0, rExt, 64)], [seccaoRosca(0, 0, zm, rFuro + entrada, RG)]) });
+  }
+  out.push({ z0: Lr, z1: Lr + teto, regiao: [circulo(0, 0, rExt, 64)] });
+  // argola em pé, no plano x–z (o plano do enfeite)
+  const Ro = 6.5, Ri = 3.5, esp = 3.6, zc = Lr + teto + Ro - 1.6, zTopo = zc + Ro;
+  const na = final ? 40 : 14;
+  for (let i = 0; i < na; i++) {
+    const a = Lr + teto + ((zTopo - Lr - teto) * i) / na, b = Lr + teto + ((zTopo - Lr - teto) * (i + 1)) / na;
+    const d = (a + b) / 2 - zc;
+    if (Math.abs(d) >= Ro) continue;
+    const xo = Math.sqrt(Ro * Ro - d * d);
+    const regiao = Math.abs(d) < Ri
+      ? [...retangulo(-xo, -esp / 2, -Math.sqrt(Ri * Ri - d * d), esp / 2), ...retangulo(Math.sqrt(Ri * Ri - d * d), -esp / 2, xo, esp / 2)]
+      : retangulo(-xo, -esp / 2, xo, esp / 2);
+    out.push({ z0: a, z1: b, regiao });
+  }
+  return { fatias: out, rExt, altura: zTopo };
+}
+
+/** Triângulos (x, y, z planos) transformados ponto a ponto. */
+function transformarTris(tris, fn) {
+  const out = new Array(tris.length);
+  for (let i = 0; i < tris.length; i += 3) {
+    const [x, y, z] = fn(tris[i], tris[i + 1], tris[i + 2]);
+    out[i] = x; out[i + 1] = y; out[i + 2] = z;
+  }
+  return out;
+}
+
+/**
+ * Folha em rede de uma metade. `marca` (opcional): texto/SVG em mm — fica CHEIO no meio da rede
+ * (com `bordaMarcaMm` de contorno), as células à volta são recortadas e as hastes ligam-se às
+ * letras, por isso nada fica solto; dentro dos "olhos" das letras (O, A, …) continua a haver rede.
+ */
+function folhaEmRede(sil, g, ligs, comRosca, final, marca = [], gg = null, ladoB = false, dob = null) {
+  // no referencial da folha B o gargalo e a dobradiça estão espelhados em x
+  const ggF = gg && ladoB ? { ...gg, cx: -gg.cx, regiao: espelhoX(gg.regiao), pegada: espelhoX(gg.pegada) } : gg;
+  const no = dob ? noDobradica(dob, ladoB) : null;
+  const ponte = no ? no.patilha : [];
+  const contorno = uniao(offset(sil, g.abaMm, 0.1), [...ligs.flatMap(l => l.regiao), ...(ggF ? ggF.regiao : []), ...ponte]);
+  let furosRede = malhaHex(offset(sil, -g.hasteMm * 0.5), g);
+  if (marca.length && furosRede.length) {
+    const cheio = offset(marca, g.bordaMarcaMm, 0.05);
+    const rHex = (g.celulaMm - g.hasteMm) / Math.sqrt(3);
+    const minA = 0.06 * rHex * rHex * ESC * ESC;
+    const bm = bbox(cheio);
+    const novos = [];
+    for (const h of furosRede) {
+      const bh = bbox([h]);
+      if (bh.maxX < bm.minX || bh.minX > bm.maxX || bh.maxY < bm.minY || bh.minY > bm.maxY) { novos.push(h); continue; }
+      const partes = diferenca([h], cheio);
+      // um bocado de letra (pinta do "i", acento…) que caia a meio de uma célula ficava solto:
+      // nesse caso a célula fica cheia
+      if (partes.some(q => C.Clipper.Area(q) < 0)) continue;
+      // tira só restos minúsculos ou lascas finas (< 0,6 mm), que não imprimem bem
+      for (const q of partes) if (C.Clipper.Area(q) > minA && offset([q], -0.3, 0.2).length) novos.push(q);
+    }
+    furosRede = novos;
+  }
+  const t = g.espChapaMm;
+  const out = [];
+  let corpo = diferenca(contorno, furosRede);
+  if (ggF) {
+    // meio gargalo roscado (ocupa também a espessura da folha na sua pegada)
+    corpo = diferenca(corpo, ggF.pegada);
+    out.push(...meioGargalo(gg, ladoB, final));
+  }
+  if (no) out.push(...fatiasNo(no, dob, t, final));
+  if (!ligs.length) {
+    out.push({ z0: 0, z1: t, regiao: corpo });
+  } else if (comRosca) {
+    // folha e reforços com furo roscado (fatias finas para seguir a hélice)
+    const zonas = ligs.map(l => circulo(l.cx, l.cy, l.rBoss, 48));
+    out.push({ z0: 0, z1: t, regiao: diferenca(corpo, zonas) });
+    for (const l of ligs) {
+      for (const f of fatiasFuroRosca(l.cx, l.cy, 0, t + g.bossMm, final)) {
+        out.push({ z0: f.z0, z1: f.z1, regiao: diferenca([circulo(l.cx, l.cy, l.rBoss, 48)], f.furo) });
+      }
+    }
+  } else {
+    const furos = ligs.map(l => circulo(l.cx, l.cy, ROSCA.dMaior / 2 + 0.4, 48));
+    out.push({ z0: 0, z1: t, regiao: diferenca(corpo, furos) });
+    out.push({ z0: t, z1: t + g.bossMm, regiao: diferenca(ligs.map(l => circulo(l.cx, l.cy, l.rBoss, 48)), furos) });
+  }
+  return out;
+}
+
+/**
+ * Parafuso que une as metades (de pé: cabeça deitada na mesa, haste roscada para cima).
+ * O de cima tem argola (para pendurar), o de baixo só cabeça.
+ */
+function parafusoArgola(g, final, comArgola = true) {
   const R = ROSCA, rCab = R.dMaior / 2 + 2.6, hCab = 2.4;
-  const argola = diferenca([circulo(0, rCab + 5, 7, 48)], [circulo(0, rCab + 5, 3.5, 32)]);
+  const argola = comArgola ? diferenca([circulo(0, rCab + 5, 7, 48)], [circulo(0, rCab + 5, 3.5, 32)]) : [];
   const out = [{ z0: 0, z1: hCab, regiao: uniao([circulo(0, 0, rCab, 48)], argola) }];
   // atravessa a folha B + reforço B + folha A + reforço A (fica 0,6 mm aquém do fim)
   const L = 2 * (g.espChapaMm + g.bossMm) - 0.6;
@@ -426,7 +748,152 @@ function parafusoArgola(g, final) {
     const chanfro = Math.max(0, zm - (L - 0.8));     // ponta chanfrada, entra melhor
     out.push({ z0: hCab + a, z1: hCab + b, regiao: [seccaoRosca(0, 0, zm, R.dMaior / 2 - 0.1 - chanfro, R)] });
   }
-  return { fatias: out, comprimento: L };
+  return { fatias: out, comprimento: L, hCab };
+}
+
+const moverFatias = (fatias, dx, dy, dz) => fatias.map(f => ({
+  z0: f.z0 + dz, z1: f.z1 + dz,
+  regiao: f.regiao.map(q => q.map(p => ({ X: p.X + Math.round(dx * ESC), Y: p.Y + Math.round(dy * ESC) }))),
+}));
+
+// ── Dobradiça de encaixe (em baixo) ─────────────────────────────────────────
+//
+// Referencial da junta (como o gargalo): z = 0 no plano onde as metades encostam, +z para fora
+// da A. Cada folha tem em baixo um NÓ — cilindro deitado ao longo de x, pousado na mesa (eixo a
+// z = r no referencial da folha): o da A fica com o eixo em z = +r, o da B em z = −r — preso à
+// folha por uma patilha só no MEIO do nó. A DOBRADIÇA é uma peça à parte com dois furos
+// paralelos, um por nó:
+//  • nas pontas, anéis fechados à volta dos nós (o nó não sai) com uma ranhura estreita por onde
+//    a patilha passa ao encaixar — a da A só no anel da esquerda, a da B só no da direita;
+//  • no meio, uma abertura larga dos dois lados: cada metade roda até ALFA (90°) sem forçar —
+//    o enfeite abre por completo.
+// Encaixar: a A entra pela esquerda e a B pela direita (patilhas alinhadas com as ranhuras, i.e.
+// com as metades fechadas). Fechado com a tampa, nenhuma pode sair (teriam de ir para lados
+// opostos); aberto, a patilha desalinha da ranhura e o anel segura-a.
+
+const DOB = { r: 2.5, folga: 0.3, parede: 1.8, anel: 2.4, alfa: Math.PI / 2 };
+
+function dobradica(sil, g) {
+  const xh = lingueta(sil, g, 'baixo').cx;
+  const aba = offset(sil, g.abaMm, 0.1);
+  const col = intersecao(aba, retangulo(xh - 0.3, -1e4, xh + 0.3, 1e4));
+  const yb = col.length ? bbox(col).minY : bbox(aba).minY;           // fundo do contorno liso, em xh
+  const w = Math.max(14, Math.min(20, bbox(sil).w * 0.22));            // comprimento dos nós / peça
+  const rb = DOB.r + DOB.folga, rExt = rb + DOB.parede;
+  const yk = yb - rExt - 1.2;                                          // eixo dos nós
+  return { xh, yb, yk, w, x0: xh - w / 2, x1: xh + w / 2, rb, rExt, entra: Math.min(3, g.abaMm * 0.6) };
+}
+
+/** Nó + patilha de uma folha, no referencial dessa folha (B: espelhado em x). */
+function noDobradica(dob, ladoB) {
+  const m = DOB.anel + DOB.folga + 0.4;                                // patilha fica entre os anéis
+  let xn0 = dob.x0, xn1 = dob.x1, xp0 = dob.x0 + m, xp1 = dob.x1 - m;
+  if (ladoB) [xn0, xn1, xp0, xp1] = [-xn1, -xn0, -xp1, -xp0];
+  return { xn0, xn1, patilha: retangulo(xp0, dob.yk, xp1, dob.yb + dob.entra) };
+}
+
+/** Fatias do nó (cilindro deitado, eixo a z = r), sem sobrepor a patilha. */
+function fatiasNo(no, dob, t, final) {
+  const r = DOB.r;
+  const dz = final ? 0.2 : 0.5;
+  const n = Math.ceil((2 * r) / dz);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const z0 = (2 * r * i) / n, z1 = (2 * r * (i + 1)) / n, zm = (z0 + z1) / 2;
+    const h = Math.sqrt(Math.max(0, r * r - (zm - r) ** 2));
+    const regiao = retangulo(no.xn0, dob.yk - h, no.xn1, dob.yk + h);
+    // abaixo de t a patilha já é folha: o nó só acrescenta o que fica fora dela
+    if (z1 <= t + 1e-9) out.push({ z0, z1, regiao: diferenca(regiao, no.patilha) });
+    else if (z0 < t) { out.push({ z0, z1: t, regiao: diferenca(regiao, no.patilha) }); out.push({ z0: t, z1, regiao }); }
+    else out.push({ z0, z1, regiao });
+  }
+  return out;
+}
+
+/**
+ * A peça da dobradiça. Secção no plano (u = y − eixo, v = z da junta), extrudida ao longo de x
+ * (Z da impressão = x − início da peça). Imprime-se de pé, sem suportes.
+ */
+function pecaDobradica(dob, t) {
+  const r = DOB.r, rb = dob.rb, rE = dob.rExt, f = DOB.folga;
+  const circ = (cu, cv, rr) => circulo(cu, cv, rr, 64);
+  const exterior = uniao([circ(0, r, rE), circ(0, -r, rE), retangulo(-rE, -r, rE, r)[0]]);
+  const base = diferenca(exterior, [circ(0, r, rb), circ(0, -r, rb)]);
+  // ranhuras dos anéis (patilha fechada: A em v ∈ [0, t], B em [−t, 0])
+  const ranhuraA = retangulo(0, -f, rE + 1, t + f);
+  const ranhuraB = retangulo(0, -t - f, rE + 1, f);
+  // abertura do meio: varrimento das patilhas a rodar até ALFA (A para +v à volta de (0, r);
+  // B para −v à volta de (0, −r))
+  const varr = [];
+  const N = 24, L = rE + 4;
+  for (let k = 0; k <= N; k++) {
+    const a = (DOB.alfa * k) / N, c = Math.cos(a), s = Math.sin(a);
+    const rodar = (pts, cv, sg) => pts.map(([u, v]) => { const dv = v - cv; return P(u * c - sg * dv * s, cv + u * sg * s + dv * c); });
+    varr.push(rodar([[-0.5, 0], [L, 0], [L, t], [-0.5, t]], r, 1));
+    varr.push(rodar([[-0.5, -t], [L, -t], [L, 0], [-0.5, 0]], -r, -1));
+  }
+  const meio = diferenca(base, offset(uniao(varr), f));
+  const comp = dob.w - 2 * f;
+  const anel = DOB.anel;
+  return {
+    comp,
+    fatias: [
+      { z0: 0, z1: anel, regiao: diferenca(base, ranhuraA) },                 // anel esquerdo (entra a A)
+      { z0: anel, z1: comp - anel, regiao: meio },                            // meio aberto
+      { z0: comp - anel, z1: comp, regiao: diferenca(base, ranhuraB) },       // anel direito (entra a B)
+    ],
+  };
+}
+
+/**
+ * Enfeite montado (vista "Enfeite"),/**
+ * Enfeite montado (vista "Enfeite"), no referencial da metade A formada (aba em z ∈ [−t, 0],
+ * cúpula para +z; a B é a mesma casca rodada, com a aba em [−2t, −t]): linguetas, reforços e
+ * parafusos nos sítios certos — a casca formada não os tem.
+ */
+function montagemEnfeite(sil, g, ligsA, pb, gg = null, tampa = null, dob = null) {
+  const t = g.espChapaMm, rFuro = ROSCA.dMaior / 2 + 0.4;
+  const aba = offset(sil, g.abaMm);
+  const A = [], B = [], parafusos = [];
+  const extra = [];
+  if (dob) {
+    // patilhas + nós das duas metades (A tal e qual; B: x → −x, z → −z) e a peça da dobradiça
+    const final = false;
+    for (const ladoB of [false, true]) {
+      const no = noDobradica(dob, ladoB);
+      const fat = [{ z0: 0, z1: t, regiao: diferenca(no.patilha, ladoB ? espelhoX(aba) : aba) }, ...fatiasNo(no, dob, t, final)];
+      const tr = fatiasParaTriangulos(fat);
+      extra.push({ cor: ladoB ? COR.folhaB : COR.folha, tris: transformarTris(tr, ladoB ? (x, y, z) => [-x, y, -z - t] : (x, y, z) => [x, y, z - t]) });
+    }
+    const pd = pecaDobradica(dob, t);
+    // peça: (X, Y, Z) da impressão = (u, v, ao longo de x) → (x, y, z) do enfeite
+    extra.push({ cor: COR.parafuso, tris: transformarTris(fatiasParaTriangulos(pd.fatias), (X, Y, Z) => [dob.x0 + DOB.folga + Z, dob.yk + X, Y - t]) });
+  }
+  if (gg) {
+    // ponte lisa + gargalo inteiro (as duas metades), plano da junta em z = −t
+    const ponte = diferenca(gg.regiao, aba);
+    A.push({ z0: -t, z1: 0, regiao: ponte });
+    B.push({ z0: -2 * t, z1: -t, regiao: ponte });
+    A.push(...moverFatias(fatiasGargalo(gg, 0, gg.rM, false), 0, 0, -t));
+    B.push(...moverFatias(fatiasGargalo(gg, -gg.rM, 0, false), 0, 0, -t));
+    // tampa: z_tampa → +y, x_tampa → x, y_tampa → −z
+    if (tampa) extra.push({ cor: COR.parafuso, tris: transformarTris(fatiasParaTriangulos(tampa.fatias), (x, y, z) => [gg.cx + x, gg.yTampa + z, -y - t]) });
+  }
+  ligsA.forEach((l, i) => {
+    const furo = [circulo(l.cx, l.cy, rFuro, 32)];
+    const plano = diferenca(diferenca(l.regiao, aba), furo);
+    const reforco = diferenca([circulo(l.cx, l.cy, l.rBoss, 48)], furo);
+    A.push({ z0: -t, z1: 0, regiao: plano }, { z0: 0, z1: g.bossMm, regiao: reforco });
+    B.push({ z0: -2 * t, z1: -t, regiao: plano }, { z0: -2 * t - g.bossMm, z1: -2 * t, regiao: reforco });
+    const p = pb;
+    if (p) parafusos.push(...moverFatias(p.fatias, l.cx, l.cy, -2 * t - g.bossMm - p.hCab));
+  });
+  return [
+    { cor: COR.folha, tris: fatiasParaTriangulos(A) },
+    { cor: COR.folhaB, tris: fatiasParaTriangulos(B) },
+    { cor: COR.parafuso, tris: fatiasParaTriangulos(parafusos) },
+    ...extra,
+  ];
 }
 
 /** A forma é simétrica esquerda/direita? (as 2 metades do enfeite usam o mesmo molde) */
@@ -444,7 +911,7 @@ const COR = { macho: '#e9b96e', femea: '#6ea8e9', moldura: '#9e9e9e', folha: '#f
  * Devolve { g, pecas: [{ id, ficheiro, nome, cor, fatias, tris }], formada, info, avisos,
  * macho, femea, moldura } — macho/femea/moldura (triângulos) mantidos por compatibilidade.
  */
-export function gerarTermoformagem(vetor, params, { final = true, modelo = null } = {}) {
+export function gerarTermoformagem(vetor, params, { final = true, modelo = null, marcas = null } = {}) {
   const g = termoGeometria(params, modelo);
   const { silhueta, relevo, origem } = fonteForma(vetor, g);
   const avisos = [];
@@ -454,32 +921,61 @@ export function gerarTermoformagem(vetor, params, { final = true, modelo = null 
   let info = {};
 
   if (g.modelo === 'enfeite') {
-    const lig = lingueta(silhueta, g);
-    const bolsas = [[lig.cx, lig.cy, lig.rBoss + 0.8]];
-    const M = moldes(silhueta, [], g, final, { extras: [offset(lig.regiao, 2)].flat(), bolsas });
+    const sim = simetrica(silhueta);
+    const silB = sim ? silhueta : espelhoX(silhueta);
+    // em cima: meio gargalo roscado em cada folha + tampa com argola. Em baixo: dobradiça
+    // flexível (as folhas imprimem-se unidas). A metade B é a A espelhada em x, para coincidir
+    // quando as metades encostam costas com costas.
+    const gg = gargalo(silhueta, g);
+    const ggB = { ...gg, cx: -gg.cx, regiao: espelhoX(gg.regiao), pegada: espelhoX(gg.pegada) };
+    const dob = g.dobradica ? dobradica(silhueta, g) : null;
+    const ligsA = [], ligsB = [];
+    // texto/SVG na rede de cada metade. `marcas`: { a: { glifo?, vetor? }, b: {…} } — quem chama
+    // carrega a fonte (glifo) ou a imagem vetorizada (vetor) de cada metade
+    const marcaA = marcaDaMetade(g.marcaA, marcas?.a, final);
+    const marcaB = marcaDaMetade(g.marcaB, marcas?.b, final);
+    // linguetas que o molde tem de aceitar (as duas metades, se partilham o molde)
+    // a base do macho apoia a ponte e o gargalo; a fêmea tem um rasgo por onde o meio gargalo passa
+    const doMolde = (ligs, ggs) => {
+      const lista = [];
+      for (const l of ligs) if (!lista.some(o => Math.hypot(o.cx - l.cx, o.cy - l.cy) < 0.5)) lista.push(l);
+      return {
+        extras: [...lista.map(l => offset(l.regiao, 2)).flat(), ...offset(uniao(ggs.flatMap(q => [...q.regiao, ...q.pegada])), 2)],
+        bolsas: lista.map(l => [l.cx, l.cy, l.rBoss + 0.8]),
+        bolsasReg: offset(uniao(ggs.flatMap(q => q.pegada)), 1.2),
+        yCorte: dob ? dob.yb - 0.6 : null,
+      };
+    };
+    const M = moldes(silhueta, [], g, final, doMolde(sim ? [...ligsA, ...ligsB] : ligsA, sim ? [gg, ggB] : [gg]));
     add('macho', 'macho.stl', 'Molde macho', COR.macho, M.macho);
     add('femea', 'femea.stl', 'Molde fêmea', COR.femea, M.femea);
-    const sim = simetrica(silhueta);
     if (!sim) {
       // metade B tem de ser formada num molde espelhado (para encostar costas com costas)
-      const silB = espelhoX(silhueta);
-      const ligB = lingueta(silB, g);
-      const MB = moldes(silB, [], g, final, { extras: [offset(ligB.regiao, 2)].flat(), bolsas: [[ligB.cx, ligB.cy, ligB.rBoss + 0.8]] });
+      const MB = moldes(silB, [], g, final, doMolde(ligsB, [ggB]));
       add('macho_b', 'macho_B.stl', 'Molde macho (metade B)', COR.macho, MB.macho);
       add('femea_b', 'femea_B.stl', 'Molde fêmea (metade B)', COR.femea, MB.femea);
-      add('folha_a', 'folha_A_rosca.stl', 'Folha em rede A (com rosca)', COR.folha, folhaEmRede(silhueta, g, lig, true, final));
-      add('folha_b', 'folha_B_furo.stl', 'Folha em rede B (com furo)', COR.folhaB, folhaEmRede(silB, g, ligB, false, final));
       avisos.push('A forma não é simétrica: a metade B tem moldes próprios (espelhados) — macho_B e femea_B.');
-    } else {
-      add('folha_a', 'folha_A_rosca.stl', 'Folha em rede A (com rosca)', COR.folha, folhaEmRede(silhueta, g, lig, true, final));
-      add('folha_b', 'folha_B_furo.stl', 'Folha em rede B (com furo)', COR.folhaB, folhaEmRede(silhueta, g, lig, false, final));
     }
-    const pa = parafusoArgola(g, final);
-    add('parafuso', 'parafuso_argola.stl', 'Parafuso com argola', COR.parafuso, pa.fatias);
+    const nos = dob ? ', nó da dobradiça' : '';
+    add('folha_a', 'folha_A.stl', `Folha em rede A (meio gargalo${nos})`, COR.folha, folhaEmRede(silhueta, g, ligsA, true, final, marcaA, gg, false, dob));
+    add('folha_b', 'folha_B.stl', `Folha em rede B (meio gargalo${nos})`, COR.folhaB, folhaEmRede(silB, g, ligsB, false, final, marcaB, gg, true, dob));
+    const tampa = tampaArgola(g, final);
+    add('tampa', 'tampa_argola.stl', 'Tampa com rosca fêmea e argola (junta as metades)', COR.parafuso, tampa.fatias);
+    if (dob) add('dobradica', 'dobradica.stl', 'Dobradiça (encaixa nos nós das duas metades)', COR.parafuso, pecaDobradica(dob, g.espChapaMm).fatias);
+    const pb = null;
+    for (const [lado, cfg, m, sil] of [['A', g.marcaA, marcaA, silhueta], ['B', g.marcaB, marcaB, silB]]) {
+      if (!cfg || cfg.tipo === 'nenhum') continue;
+      if (!m.length) { if (cfg.tipo === 'texto' && cfg.texto.trim()) avisos.push(`Metade ${lado}: a carregar a fonte do texto…`); continue; }
+      const fora = area(diferenca(m, offset(sil, g.abaMm)));
+      if (fora > 0.03 * Math.abs(area(m))) avisos.push(`Metade ${lado}: o ${cfg.tipo === 'texto' ? 'texto' : 'desenho'} sai fora da forma e fica cortado — diminui o tamanho ou centra-o.`);
+      const bm = bbox(m);
+      if (Math.min(bm.w, bm.h) < g.celulaMm * 2) avisos.push(`Metade ${lado}: o ${cfg.tipo === 'texto' ? 'texto' : 'desenho'} é pequeno para células de ${g.celulaMm} mm — aumenta-o ou diminui as células para se ler bem.`);
+    }
     if (g.celulaMm < g.hasteMm * 3) avisos.push('Células da rede muito pequenas para a haste: a folha fica quase cheia.');
     if (M.forma.rIn < g.alturaMm * 0.6) avisos.push(`A cúpula é alta para a largura da forma (${g.alturaMm.toFixed(0)} mm de altura): a rede vai esticar muito — baixa a altura ou alarga a forma.`);
-    info = { hx: M.hx, hy: M.hy, Hf: M.Hf, simetrica: sim, nVent: M.nVent, lingueta: lig, parafusoMm: pa.comprimento };
+    info = { hx: M.hx, hy: M.hy, Hf: M.Hf, simetrica: sim, gargalo: { cx: gg.cx, y0: gg.y0, y1: gg.y1, d: ROSCA_GARGALO.dMaior }, dobradica: g.dobradica };
     pecas.formada = pecaFormada(silhueta, M.forma, g, g.abaMm - g.contornoMm * 0.7);
+    pecas.montagem = montagemEnfeite(silhueta, g, ligsA, pb, gg, tampa, dob);
   } else {
     const M = moldes(silhueta, relevo, g, final);
     add('macho', 'macho.stl', 'Molde macho', COR.macho, M.macho);
@@ -491,16 +987,19 @@ export function gerarTermoformagem(vetor, params, { final = true, modelo = null 
     if (g.relevoMm > 0 && origem !== 'imagem') avisos.push('O relevo das cores só funciona com uma imagem carregada.');
     if (g.alturaMm > Math.min(bbS.w, bbS.h) * 0.6) avisos.push('Forma funda para o tamanho: a folha vai afinar muito nas paredes. Aumenta o ângulo de saída ou baixa a profundidade.');
     if (g.draftGraus < 2 && g.perfil === 'saida') avisos.push('Com menos de 2° de saída a peça formada agarra-se ao macho.');
-    info = { hx: M.hx, hy: M.hy, Hf: M.Hf, nVent: M.nVent, janela: mol.janela, temRelevo: M.forma.temRelevo };
+    info = { hx: M.hx, hy: M.hy, Hf: M.Hf, janela: mol.janela, temRelevo: M.forma.temRelevo };
     pecas.formada = pecaFormada(silhueta, M.forma, g);
   }
 
   const formada = pecas.formada;
+  const montagem = pecas.montagem ?? [];
   delete pecas.formada;
+  delete pecas.montagem;
   const byId = Object.fromEntries(pecas.map(p => [p.id, p]));
   return {
     g, pecas, avisos, origem,
     formada: fatiasParaTriangulos(formada),
+    montagem,                                   // enfeite: linguetas, reforços e parafusos montados
     info: { ...info, larguraForma: bbS.w, alturaForma: bbS.h },
     // compatibilidade (versão antiga)
     macho: byId.macho?.tris ?? [], femea: byId.femea?.tris ?? [],
@@ -518,27 +1017,46 @@ export function guiaTermoformagem(g, res = null) {
     L.push(sep, '  ENFEITE TERMOFORMADO EM 2 METADES', sep, '');
     L.push(`  Forma           : ${forma}, largura ${fmt(g.larguraMm)} mm, cupula ${fmt(g.alturaMm)} mm`);
     L.push(`  Folha em rede   : ${fmt(g.espChapaMm)} mm, celulas ${fmt(g.celulaMm)} mm, hastes ${fmt(g.hasteMm)} mm`);
-    L.push(`  Rosca           : M${ROSCA.dMaior} passo ${ROSCA.passo} mm (folga ${fmt(ROSCA.folga)} mm)`);
+    L.push(`  Gargalo/tampa   : rosca M${ROSCA_GARGALO.dMaior} passo ${ROSCA_GARGALO.passo} mm, ${fmt(g.gargaloMm)} mm (folga ${fmt(ROSCA_GARGALO.folga)} mm)`);
+    if (g.dobradica) L.push(`  Em baixo        : dobradica de encaixe (cada metade abre ate ${Math.round(DOB.alfa * 180 / Math.PI)} graus)`);
+    for (const [lado, m] of [['A', g.marcaA], ['B', g.marcaB]]) {
+      if (!m || m.tipo === 'nenhum') continue;
+      const ascii = (t) => t.normalize('NFD').replace(/[^\x20-\x7e]/g, '');
+      L.push(`  Metade ${lado}        : ${m.tipo === 'texto' ? `texto "${ascii(m.texto.replace(/\n/g, ' / '))}" (${m.fonte}, ${fmt(m.tamanhoMm)} mm)` : `desenho SVG, ${fmt(m.larguraMm)} mm`} cheio na rede`);
+    }
     L.push('', sep, '', '  PECAS:');
     L.push('  1) macho.stl / femea.stl - moldes em PETG ou ASA, de pe, sem suportes.');
     if (res?.info && res.info.simetrica === false) L.push('     + macho_B.stl / femea_B.stl - moldes espelhados para a metade B.');
-    L.push('  2) folha_A_rosca.stl e folha_B_furo.stl - as duas metades, PLA,');
-    L.push('     deitadas, sem suportes. A rede estica ao formar; o contorno liso');
-    L.push('     fica plano e e por onde as metades se unem.');
-    L.push('  3) parafuso_argola.stl - de pe (cabeca e argola na mesa), PLA/PETG,');
-    L.push('     camada 0,12-0,16 mm para a rosca sair bem.');
+    L.push('  2) folha_A.stl e folha_B.stl - as duas metades, PLA, deitadas, sem');
+    L.push('     suportes. Cada uma tem MEIO GARGALO roscado no topo (face plana na');
+    L.push(`     mesa)${g.dobradica ? ' e, em baixo, o NO da dobradica (cilindro deitado)' : ''}.`);
+    L.push('  3) tampa_argola.stl - rosca femea com argola. De pe, boca para BAIXO,');
+    L.push('     argola para cima, PLA/PETG, camada 0,12-0,16 mm, sem suportes.');
+    if (g.dobradica) L.push('  4) dobradica.stl - de pe, PETG ou PLA, sem suportes. Se partir,', '     imprime outra: encaixa e desencaixa.');
     L.push('', sep, '', '  FORMAR CADA METADE:');
-    L.push('  * Pousa a folha no macho, com o reforco da rosca virado para CIMA,');
-    L.push('    a rede por cima da cupula e a lingueta na base, encostada aos pinos.');
-    L.push('  * Aquece a folha com soprador termico (ou agua a ~80 C) ate amolecer.');
-    L.push('  * Vira a femea e prensa-a por cima: os pinos dos cantos alinham, o');
-    L.push('    furo grande da femea deixa passar o reforco da rosca. Segura 30 s.');
-    L.push('  * Repete com a outra folha (metade B, no molde B se existir).');
+    L.push('  * Pousa a folha no macho com o meio gargalo virado para CIMA, a rede');
+    L.push('    por cima da cupula e o gargalo na base, encostado aos pinos.');
+    L.push('  * Aquece a folha com o secador (ou soprador termico) ate amolecer.');
+    L.push('  * Vira a femea e prensa-a por cima: os pinos dos cantos alinham e o');
+    L.push('    meio gargalo passa pelo rasgo da femea. Segura 30 s.');
+    if (g.dobradica) L.push('    O no da dobradica fica fora do molde (o molde acaba logo abaixo da forma).');
+    L.push('  * Repete com a outra metade (no molde B, se existir).');
     L.push('', sep, '', '  UNIR AS METADES:');
-    L.push('  * Encosta as metades pelo lado de dentro (costas com costas), com os');
-    L.push('    contornos lisos alinhados. Opcional: ponto de cola no contorno.');
-    L.push('  * Enfia o parafuso pelo furo da metade B e aperta-o na rosca da A.');
-    L.push('    A argola da cabeca fica para cima: e por ali que se pendura.');
+    if (g.dobradica) {
+      L.push('  * Dobradica: o anel com a ranhura de cima e a ESQUERDA (lado da A).');
+      L.push('    Com a metade A deitada, enfia o no dela no furo de cima pela');
+      L.push('    esquerda, com a patilha alinhada com a ranhura, ate ao meio.');
+      L.push('  * Encosta a metade B costas com costas e enfia o no dela no furo de');
+      L.push('    baixo pela DIREITA, da mesma maneira, ate os dois meios gargalos');
+      L.push('    ficarem alinhados num gargalo inteiro.');
+    } else {
+      L.push('  * Encosta as metades pelo lado de dentro (costas com costas): os dois');
+      L.push('    meios gargalos juntam-se num gargalo inteiro.');
+    }
+    L.push('  * Enrosca a tampa no gargalo ate ao fim: aperta as duas metades uma');
+    L.push('    contra a outra. A argola fica para cima: e por ali que se pendura.');
+    if (g.dobradica) L.push('  * Para abrir (por dentro uma luz, um papel...): desenrosca a tampa e as', '    metades abrem por cima ate ficarem abertas a direito, presas em baixo', '    pela dobradica. Para separar: fecha-as e desliza cada uma para o seu lado.');
+    if (!g.dobradica) L.push('  * Opcional: ponto de cola no contorno liso.');
     L.push('  * Podes por dentro uma luz LED pequena, papel, pinhas, etc. antes de fechar.');
   } else {
     L.push(sep, '  TERMOFORMAGEM / PRENSAGEM MANUAL', sep, '');
@@ -546,24 +1064,23 @@ export function guiaTermoformagem(g, res = null) {
     L.push(`  Perfil          : ${g.perfil === 'cupula' ? 'cupula (almofadado)' : `angulo de saida ${fmt(g.draftGraus)} graus, raio do topo ${fmt(g.raioTopoMm)} mm`}`);
     if (g.relevoMm > 0 && res?.info?.temRelevo) L.push(`  Relevo das cores: ${fmt(g.relevoMm)} mm por cima da forma`);
     L.push(`  Folha de plastico: ${fmt(g.espChapaMm)} mm (folga da cavidade da femea)`);
-    L.push(`  Ventilacao       : ${res?.info?.nVent ?? '?'} furos de ${fmt(g.furoVentMm)} mm (grelha + arestas)`);
     L.push('', sep, '', '  PECAS:');
     L.push('  1) macho.stl  - molde positivo com pinos nos cantos. PETG ou ASA');
     L.push('     (resiste ao calor). De pe, sem suportes.');
-    L.push('  2) femea.stl  - molde negativo (cavidade para cima), com furos de');
-    L.push('     ventilacao e furos para os pinos. PETG/ASA, de pe, sem suportes.');
+    L.push('  2) femea.stl  - molde negativo (cavidade para cima), com furos para');
+    L.push('     os pinos. PETG/ASA, de pe, sem suportes.');
     L.push('  3) moldura_baixo.stl + moldura_cima.stl - prendem a folha: os pinos da');
     L.push('     de baixo furam a borda da folha e entram na de cima. PLA/PETG.');
     L.push('', sep, '', '  MONTAGEM E USO:');
     L.push('  * Corta a folha do tamanho da moldura e prende-a entre as duas molduras.');
-    L.push('  * Aquece a folha com soprador termico ate amolecer (fica mole/brilhante)');
+    L.push('  * Aquece a folha com o secador (ou soprador termico) ate amolecer');
+    L.push('    (fica mole/brilhante)');
     L.push('    — NAO uses chama direta.');
     L.push('  * Desce a moldura com a folha por cima do macho (a janela da moldura');
     L.push('    passa a volta da base).');
     L.push('  * VIRA a femea (cavidade para baixo) e prensa-a por cima: os pinos do');
     L.push('    macho furam a folha nos cantos e entram nos furos da femea, que fica');
     L.push('    sempre alinhada. Pressao firme 20-30 s, ate arrefecer.');
-    L.push('  * Os furos da femea deixam sair o ar dos cantos (sem eles ficam bolhas).');
     L.push('  * Recorta o excesso de plastico a volta da peca formada.');
   }
   L.push('', '  NOTA: confirma a folga da femea com a tua folha real antes de produzir', '  em serie (a folha encolhe um pouco ao arrefecer).', '', sep);
