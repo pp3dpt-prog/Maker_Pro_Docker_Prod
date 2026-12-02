@@ -332,13 +332,46 @@ function ancoras(fg, W, H) {
   return { cima, esquerda, direita, 'cima-esquerda': ce, 'cima-direita': cd, bbox: [x0, y0, x1, y1] };
 }
 
+// ── Suavizar (fotografias) ───────────────────────────────────────────────────
+
+/**
+ * Filtro de maioria 3×3 sobre as etiquetas de cor, `vezes` passagens: cada píxel do desenho
+ * fica com a cor mais comum à sua volta. Tira o "ruído" das fotografias (pontinhos e manchas
+ * soltas de sombras, compressão JPEG) e alisa as fronteiras entre cores, sem mexer na silhueta.
+ * Determinístico (a pré-visualização e o download dão o mesmo).
+ */
+function suavizarEtiquetas(etiqueta, W, H, nCores, vezes) {
+  let a = etiqueta, b = new Int8Array(W * H);
+  const conta = new Int32Array(Math.max(1, nCores));
+  for (let v = 0; v < vezes; v++) {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x, atual = a[i];
+      if (atual < 0) { b[i] = atual; continue; }
+      conta.fill(0);
+      for (let dy = -1; dy <= 1; dy++) {
+        const yy = y + dy; if (yy < 0 || yy >= H) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx; if (xx < 0 || xx >= W) continue;
+          const e = a[yy * W + xx]; if (e >= 0) conta[e]++;
+        }
+      }
+      let melhor = atual;
+      for (let c = 0; c < nCores; c++) if (conta[c] > conta[melhor]) melhor = c;
+      b[i] = melhor;
+    }
+    [a, b] = [b, a];
+  }
+  return a;
+}
+
 // ── API ──────────────────────────────────────────────────────────────────────
 
 /**
  * @param {Buffer} buffer  ficheiro carregado (SVG, PNG, JPG, WebP)
- * @param {{ numCores?: number, removerFundo?: boolean, tolerancia?: number }} opts
+ * @param {{ numCores?: number, removerFundo?: boolean, tolerancia?: number, buracosFundo?: boolean, suavizar?: number }} opts
+ *   suavizar: 0 (omissão, como antes) a 3 passagens do filtro de maioria — para fotografias
  */
-export async function vetorizarImagem(buffer, { numCores = 3, removerFundo = true, tolerancia = 40, buracosFundo = false } = {}) {
+export async function vetorizarImagem(buffer, { numCores = 3, removerFundo = true, tolerancia = 40, buracosFundo = false, suavizar = 0 } = {}) {
   const { img, ehSvg } = await rasterizar(buffer);
   const W = img.getWidth(), H = img.getHeight();
   const { fg, fundoOpaco } = mascaraPrimeiroPlano(img, { removerFundo, tolerancia, buracosFundo });
@@ -346,7 +379,10 @@ export async function vetorizarImagem(buffer, { numCores = 3, removerFundo = tru
   if (nFg < W * H * 0.001) throw Object.assign(new Error('A imagem ficou vazia depois de remover o fundo. Experimenta desligar "Remover fundo".'), { status: 400 });
 
   const n = Math.max(1, Math.min(6, Math.round(numCores)));
-  const { centros, etiqueta } = kmeans(img, fg, n);
+  const km = kmeans(img, fg, n);
+  const centros = km.centros;
+  const vezes = Math.max(0, Math.min(3, Math.round(Number(suavizar) || 0)));
+  const etiqueta = vezes && centros.length > 1 ? suavizarEtiquetas(km.etiqueta, W, H, centros.length, vezes) : km.etiqueta;
 
   const cores = [];
   for (let c = 0; c < centros.length; c++) {
