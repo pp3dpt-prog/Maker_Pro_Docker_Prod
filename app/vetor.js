@@ -97,8 +97,11 @@ function mascaraPrimeiroPlano(img, { removerFundo, tolerancia, buracosFundo }) {
   // isso o flood fill acima não o apanha. Com buracosFundo, as manchas da cor do
   // fundo com tamanho razoável passam a buracos (pequenas — olhos, brilhos — ficam
   // como cor, porque normalmente são detalhe e não buraco).
-  if (buracosFundo) {
-    const minPx = W * H * 0.002;
+  // removerFundo === 2 ("todo o fundo"): também as manchas pequenas da cor do fundo dentro do
+  // desenho, e a orla de anti-aliasing (píxeis de transição entre o desenho e o fundo)
+  const total = removerFundo === 2;
+  if (buracosFundo || total) {
+    const minPx = total ? Math.max(4, W * H * 0.00003) : W * H * 0.002;
     const comp = [];
     for (let s0 = 0; s0 < W * H; s0++) {
       if (visto[s0] || !fg[s0] || !parecido(s0)) continue;
@@ -113,7 +116,36 @@ function mascaraPrimeiroPlano(img, { removerFundo, tolerancia, buracosFundo }) {
       if (comp.length >= minPx) for (const i of comp) fg[i] = 0;
     }
   }
+  if (total) limparOrla(d, fg, W, H, [r, g, b]);
   return { fg, fundoOpaco: true };
+}
+
+/**
+ * Orla: píxeis do desenho encostados ao fundo cuja cor está mais perto da do fundo do que da
+ * cor do desenho 2 px para dentro (a mistura do anti-aliasing / JPEG). Sem isto fica uma linha
+ * fina da cor do fundo à volta da imagem. Duas passagens.
+ */
+function limparOrla(d, fg, W, H, bg) {
+  const dist = (i, c) => { const a = d[i * 4] - c[0], b = d[i * 4 + 1] - c[1], e = d[i * 4 + 2] - c[2]; return a * a + b * b + e * e; };
+  const cor = (i) => [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]];
+  const viz = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  for (let passo = 0; passo < 2; passo++) {
+    const tirar = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (!fg[i]) continue;
+      for (const [dx, dy] of viz) {
+        const xf = x + dx, yf = y + dy;
+        const foraFundo = xf < 0 || yf < 0 || xf >= W || yf >= H || !fg[yf * W + xf];
+        if (!foraFundo) continue;
+        const xi = x - 2 * dx, yi = y - 2 * dy;                 // 2 px para dentro, do lado oposto ao fundo
+        if (xi < 0 || yi < 0 || xi >= W || yi >= H || !fg[yi * W + xi]) { tirar.push(i); break; }  // fio com 1–2 px
+        if (dist(i, bg) < 1.7 * dist(i, cor(yi * W + xi))) { tirar.push(i); break; }   // meio-termo (≈50 %) também sai
+      }
+    }
+    if (!tirar.length) break;
+    for (const i of tirar) fg[i] = 0;
+  }
 }
 
 // ── Cores (k-means determinístico) ───────────────────────────────────────────
