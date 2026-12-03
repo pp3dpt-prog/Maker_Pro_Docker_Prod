@@ -13,6 +13,7 @@ import { createClient } from '@supabase/supabase-js';
 import { vetorizarImagem } from './vetor.js';
 import { construirPecas, fatiasParaTriangulos } from './vetorGeom.js';
 import { stlBinario, tresMf } from './ficheiros3d.js';
+import { guiaCoresPdf } from './guiaCores.js';
 
 export const ENGINE_VETOR = 'vetor-cores';
 const BUCKET = 'makers_pro_stl_prod';
@@ -79,7 +80,10 @@ export async function gerarFicheirosVetor(imagePath, params, nomeBase = 'porta-c
 
   if (p.modo === 'ams') {
     const partes = r.pecas.map(pc => ({ nome: pc.nome, cor: pc.cor, tri: fatiasParaTriangulos(pc.fatias) }));
-    return [{ name: `${nomeBase}.3mf`, buffer: await tresMf(partes, nomeBase) }];
+    return [
+      { name: `${nomeBase}.3mf`, buffer: await tresMf(partes, nomeBase) },
+      { name: 'Como_atribuir_as_cores.pdf', buffer: await guiaCoresPdf({ titulo: 'Porta-chaves com imagem', partes }) },
+    ];
   }
 
   const ficheiros = r.pecas.map(pc => ({

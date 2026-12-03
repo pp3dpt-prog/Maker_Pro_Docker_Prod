@@ -1,3 +1,4 @@
+import { guiaCoresPdf } from '../app/guiaCores.js';
 import { parteAtiva, corParte } from '../lib/partes.js';
 import fs from 'fs';
 import fsp from 'fs/promises';
@@ -259,16 +260,24 @@ export async function gerarMulticor({ design, params, base, nomeBase }) {
     const cor = corParte(p, params);
     // agrupar_por_cor: partes com a mesma cor juntam-se numa só peça (um filamento do AMS)
     const igual = cfg.agrupar_por_cor ? partes.find(q => q.cor.toUpperCase() === cor.toUpperCase()) : null;
-    if (igual) { for (let k = 0; k < tri.length; k++) igual.tri.push(tri[k]); continue; }
-    partes.push({ nome: p.nome, cor, tri });
+    if (igual) { for (let k = 0; k < tri.length; k++) igual.tri.push(tri[k]); if (!igual.nomes.includes(p.nome)) igual.nomes.push(p.nome); continue; }
+    partes.push({ nome: p.nome, nomes: [p.nome], cor, tri });
   }
   const p3mf = `${base}.3mf`;
   await fsp.writeFile(p3mf, await tresMf(partes, nomeBase));
+  // Guia em PDF: que filamento/cor vai em cada peça e como atribuir no slicer (app/guiaCores.js).
+  // multicor.notas_guia (opcional): linhas próprias do modelo no fim do guia.
+  const guiaPath = `${base}_guia.pdf`;
+  await fsp.writeFile(guiaPath, await guiaCoresPdf({
+    titulo: design.nome || nomeBase,
+    partes,
+    notas: Array.isArray(cfg.notas_guia) ? cfg.notas_guia.map(String) : [],
+  }));
   // multicor.ficheiros_extra: peças de uma só cor noutro ficheiro (p.ex. os parafusos do suporte)
   const extra = Array.isArray(cfg.ficheiros_extra) && cfg.ficheiros_extra.length
     ? await gerarFicheirosSeparados({ design, params, base: `${base}_extra`, lista: cfg.ficheiros_extra })
     : [];
-  return [{ name: `${nomeBase}.3mf`, path: p3mf }, ...extra];
+  return [{ name: `${nomeBase}.3mf`, path: p3mf }, { name: 'Como_atribuir_as_cores.pdf', path: guiaPath }, ...extra];
 }
 
 // Fontes do texto na rede do enfeite termoformado (app/termoformagem.js: FONTES_TERMO)
