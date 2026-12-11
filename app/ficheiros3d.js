@@ -10,6 +10,8 @@
 import archiver from 'archiver';
 import { PassThrough } from 'stream';
 
+import { marcaCtx, marcarPartes } from '../lib/marca.js';
+
 export function stlBinario(tri, nome = 'pp3d') {
   const n = tri.length / 9;
   const buf = Buffer.alloc(84 + n * 50);
@@ -74,6 +76,13 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
  * @returns {Promise<Buffer>}
  */
 export async function tresMf(partes, nomeObjeto = 'porta-chaves') {
+  // Marca "Made by PP3D" (só admin, lib/marca.js): embute-a na face de baixo, como mais uma parte
+  const ctx = marcaCtx.getStore();
+  if (ctx && ctx.aplica(nomeObjeto)) {
+    const r = await marcarPartes(partes, { cor: ctx.cor, nome: nomeObjeto });
+    (r.ok ? ctx.info : ctx.avisos).push(r.ok ? r.info : r.aviso);
+    partes = r.partes;
+  }
   const malhas = [];
   partes.forEach((p, i) => {
     const { vertices, indices } = indexar(p.tri);

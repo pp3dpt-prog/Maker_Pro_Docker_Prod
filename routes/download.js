@@ -25,6 +25,7 @@ import { aplicarLogo } from '../lib/logo.js';
 import { temLicencaComercial } from '../lib/licenca.js';
 import { ENGINE_VETOR, gerarFicheirosVetor, validarCaminhoImagem, obterVetor } from '../app/vetorPortachaves.js';
 import { tresMf, lerStl, stlBinario } from '../app/ficheiros3d.js';
+import { marcaCtx, marcarPartes, filtroFicheiros } from '../lib/marca.js';
 import { fatiasParaTriangulos } from '../app/vetorGeom.js';
 import { construirCaixaLuzLogo, guiaCaixaLuzLogo } from '../app/caixaLuzLogo.js';
 import { vetorizarLinhasSvg } from '../app/vetorLinhas.js';
@@ -317,7 +318,7 @@ export async function downloadStl(req, res) {
     // Buscar design
     const { data: design, error: designError } = await supabase
       .from('prod_designs')
-      .select('scad_template, generation_schema, nome, familia, acesso_maker, requer_licenca_comercial')
+      .select('scad_template, generation_schema, nome, familia, acesso_maker, requer_licenca_comercial, marca_pp3d')
       .eq('id', design_id)
       .single();
 
@@ -334,11 +335,20 @@ export async function downloadStl(req, res) {
     // Verificar plano e limite de downloads
     const { data: perfil } = await supabase
       .from('prod_perfis')
-      .select('plano, downloads_mes, downloads_limite, downloads_comprados')
+      .select('plano, downloads_mes, downloads_limite, downloads_comprados, role')
       .eq('id', user.id)
       .single();
 
     if (!perfil) return res.status(402).send('PROFILE_NOT_FOUND');
+
+    // Marca "Made by PP3D" nas costas (lib/marca.js): só o admin, só nos produtos com marca_pp3d.ativo
+    const querMarca = [1, true, '1'].includes(params.marca_pp3d) && perfil.role === 'admin' && !!design.marca_pp3d?.ativo;
+    const ctxMarca = querMarca ? {
+      aplica: filtroFicheiros(design.marca_pp3d.ficheiros),
+      cor: /^#[0-9a-f]{6}$/i.test(params.cor_marca ?? '') ? params.cor_marca : '#111111',
+      info: [], avisos: [],
+    } : null;
+    if (ctxMarca) marcaCtx.enterWith(ctxMarca);
 
     // Pode descarregar se tiver downloads comprados (avulsos) OU quota mensal disponível
     const temComprados = (perfil.downloads_comprados ?? 0) > 0;
@@ -861,6 +871,34 @@ export async function downloadStl(req, res) {
       });
       files.push({ name: `${design_id}.stl`, path: stlPath });
       console.log('✅ STL gerado:', fs.existsSync(stlPath));
+    }
+
+    // Marca nos STL: cada STL escolhido passa a 3MF (peça + marca noutra cor). Os 3MF já a
+    // levaram dentro de tresMf (app/ficheiros3d.js).
+    if (ctxMarca) {
+      for (const f of files) {
+        if (!/\.stl$/i.test(f.name) || !ctxMarca.aplica(f.name)) continue;
+        const nomeF = f.name.replace(/\.stl$/i, '');
+        const r = await marcarPartes([{ nome: nomeF, cor: '#F5F5F5', tri: lerStl(await fsp.readFile(f.path)) }], { cor: ctxMarca.cor, nome: nomeF });
+        if (!r.ok) { ctxMarca.avisos.push(r.aviso); continue; }
+        ctxMarca.info.push(r.info);
+        const p3 = f.path.replace(/\.stl$/i, '') + '_marca.3mf';
+        await fsp.writeFile(p3, await marcaCtx.run(null, () => tresMf(r.partes, nomeF)));
+        f.path = p3; f.name = `${nomeF}.3mf`;
+      }
+      const leia = [
+        'pp3d.pt — marca "Made by PP3D"', '',
+        ...ctxMarca.info.map(l => `  ✓ ${l}`),
+        ...ctxMarca.avisos.map(l => `  ! ${l}`),
+        ...(ctxMarca.info.length + ctxMarca.avisos.length ? [] : ['  Nenhum ficheiro deste produto corresponde aos ficheiros escolhidos para a marca.']),
+        '',
+        'A marca fica na face de baixo (a que assenta na mesa), à face, com 0,6 mm de fundo,',
+        'numa parte própria do 3MF ("Marca PP3D"): no slicer atribui-lhe o filamento da cor da marca.',
+        '',
+      ].join('\r\n');
+      const leiaPath = `${base}_marca.txt`;
+      await fsp.writeFile(leiaPath, leia, 'utf8');
+      files.push({ name: 'LEIA-ME_marca.txt', path: leiaPath });
     }
 
     // Incrementar contador de downloads do utilizador
