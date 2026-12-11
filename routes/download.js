@@ -345,7 +345,7 @@ export async function downloadStl(req, res) {
     const querMarca = [1, true, '1'].includes(params.marca_pp3d) && perfil.role === 'admin' && !!design.marca_pp3d?.ativo;
     const ctxMarca = querMarca ? {
       aplica: filtroFicheiros(design.marca_pp3d.ficheiros),
-      cor: /^#[0-9a-f]{6}$/i.test(params.cor_marca ?? '') ? params.cor_marca : '#111111',
+      cor: /^#[0-9a-f]{6}$/i.test(params.cor_marca ?? '') ? params.cor_marca : '#159AE3',
       info: [], avisos: [],
     } : null;
     if (ctxMarca) marcaCtx.enterWith(ctxMarca);
