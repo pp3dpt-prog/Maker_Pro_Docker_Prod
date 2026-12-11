@@ -222,6 +222,60 @@ export function tampaFatias(fronteira, geo) {
 
 export const GERADOR_CAIXA_LUZ_LOGO = 'caixa-luz-logo';
 
+// Com AMS, por onde passa a luz (params.luz_ams):
+//   "tudo"     — frente fina translúcida (espessura_base) e as cores em relevo por cima (o normal)
+//   "letras"   — só as letras/cores deixam passar a luz: cada cor é uma peça fina (espessura_base)
+//                e o resto da frente (fundo + moldura) é uma peça opaca (espessura_opaca)
+//   "contorno" — como "tudo", mas a moldura à volta do desenho é opaca (espessura_opaca):
+//                a luz só passa por dentro do desenho
+// As peças assentam todas no degrau do corpo (z = 0); o rebaixo do corpo fica com a espessura da
+// mais grossa, por isso a parte opaca fica à face do aro e a translúcida um pouco recuada.
+export const LUZ_AMS = ['tudo', 'letras', 'contorno'];
+export const COR_OPACA = '#111111';
+const nomeOpaca = 'opaca';
+
+function aplicarLuzAms(r, params) {
+  const p = r.parametros;
+  const luz = LUZ_AMS.includes(params?.luz_ams) ? params.luz_ams : 'tudo';
+  if (p.modo !== 'ams' || luz === 'tudo') return 'tudo';
+  const eb = p.espessura_base, rv = p.relevo;
+  const eOp = num(params?.espessura_opaca, 3, 1, 8);
+  const frente = r.pecas[0]?.fatias[0]?.regiao ?? r.base2d;       // contorno exterior da frente
+  const cores = r.pecas.filter(pc => pc.nome.startsWith('cor '));
+  const comp = (h) => `${h.toFixed(2).replace('.', ',')} mm`;
+  if (luz === 'letras') {
+    const letras = uniao(cores.flatMap(pc => pc.fatias[0]?.regiao ?? []));
+    const opaca = offset(offset(diferenca(frente, letras), -0.01), 0.01);
+    r.pecas = [
+      { nome: nomeOpaca, cor: COR_OPACA, opaca: true, fatias: [{ z0: 0, z1: eOp, regiao: opaca }] },
+      ...cores.map(pc => ({ ...pc, fatias: [{ z0: 0, z1: eb, regiao: pc.fatias[0].regiao }] })),
+    ];
+    r.alturaTotal = Math.max(eb, eOp);
+    r.guia = [
+      `Ficheiro 3MF com ${r.pecas.length} partes: a parte opaca (fundo e moldura, ${comp(eOp)}) + ${cores.length} cor(es) das letras (${comp(eb)}, deixam passar a luz).`,
+      'No slicer, a parte "opaca" leva um filamento que não deixe passar a luz (preto ou escuro) e cada cor um filamento claro/translúcido.',
+      ...r.pecas.map(pc => `  • ${pc.nome}: ${pc.cor}`),
+    ];
+  } else {
+    const dentro = executar(C.ClipType.ctIntersection, frente, r.silhueta2d ?? frente);
+    const moldura = offset(offset(diferenca(frente, dentro), -0.01), 0.01);
+    if (!moldura.length) return 'tudo';
+    r.pecas = [
+      { ...r.pecas[0], fatias: [{ z0: 0, z1: eb, regiao: dentro }] },
+      ...cores.map(pc => ({ ...pc, fatias: [{ z0: eb, z1: eb + rv, regiao: pc.fatias[0].regiao }] })),
+      { nome: nomeOpaca, cor: COR_OPACA, opaca: true, fatias: [{ z0: 0, z1: eOp, regiao: moldura }] },
+    ];
+    r.alturaTotal = Math.max(eb + rv, eOp);
+    r.guia = [
+      `Ficheiro 3MF com ${r.pecas.length} partes: frente translúcida (${comp(eb)}) + ${cores.length} cor(es) em relevo + moldura opaca (${comp(eOp)}).`,
+      'No slicer, a "base" leva PLA branco/natural (passa a luz), a parte "opaca" um filamento escuro que corta a luz, e cada cor o seu filamento.',
+      ...r.pecas.map(pc => `  • ${pc.nome}: ${pc.cor}`),
+    ];
+  }
+  if (eOp < 2) r.avisos.push(`Com ${comp(eOp)} a parte opaca ainda pode deixar passar alguma luz — usa filamento preto ou 2 mm ou mais.`);
+  return luz;
+}
+
 /**
  * Entrada única: devolve a frente+cores (igual ao porta-chaves de imagem,
  * ver construirPecas) + o corpo (+ tampa opcional), todos a encaixar na
@@ -267,9 +321,13 @@ export function construirCaixaLuzLogo(vetor, params) {
     r.altura = maxY - minY;
   }
 
+  const luzAms = aplicarLuzAms(r, params);
+  geo.luzAms = luzAms;
+
   // Frente e peças de cor recortadas pelo contorno do encaixe (entram no rebaixo de cima do
   // corpo, à face do aro). A frente propriamente dita é a 1.ª peça; as cores ficam por cima.
-  geo.espFrenteMm = r.parametros.espessura_base;
+  // Com uma parte opaca mais grossa (luz_ams), o rebaixo tem a espessura dela.
+  geo.espFrenteMm = Math.max(r.parametros.espessura_base, ...r.pecas.filter(pc => pc.opaca).map(pc => pc.fatias[0].z1));
   geo.zFrente = geo.profundidadeMm - geo.espFrenteMm;   // onde assenta a frente (pré-visualização)
   const encaixe = contornoEncaixe(fronteira, geo);
   if (!encaixe.length) throw Object.assign(new Error('A forma é demasiado fina para o encaixe da frente — aumenta a largura ou o contorno.'), { status: 400 });
@@ -299,7 +357,7 @@ export function construirCaixaLuzLogo(vetor, params) {
   if (!divisao || divisao.semLetras) {
     divisao = planoDivisao({
       fronteira,
-      cores: r.pecas.slice(1).map(pc => pc.fatias[0]?.regiao ?? []),
+      cores: r.pecas.filter(pc => pc.nome.startsWith('cor ')).map(pc => pc.fatias[0]?.regiao ?? []),
       mesaX: geo.mesaXMm, mesaY: geo.mesaYMm, params,
     });
     if (divisao) divisao.modo = 'retas';
@@ -333,7 +391,7 @@ export function construirCaixaLuzLogo(vetor, params) {
     // paredes do corpo — sem peças de reforço por trás, que fariam sombra na frente.
     const enc = comEncaixes(params);
     divisao.encaixes = enc;
-    const zFrente = enc ? zonasComEncaixes(r.pecas[0]?.fatias[0]?.regiao ?? encaixe, divisao) : null;
+    const zFrente = enc ? zonasComEncaixes(luzAms === 'tudo' ? (r.pecas[0]?.fatias[0]?.regiao ?? encaixe) : encaixe, divisao) : null;
     const zTampa = enc && tampaF ? zonasComEncaixes(tampaF[0].regiao, divisao) : null;
     const corpoDentes = enc ? paredesComDentes(corpoF, divisao) : null;
     divisao.blocos = divisao.blocos.map(b => {
@@ -379,6 +437,13 @@ export function guiaCaixaLuzLogo(r, geo, formaTipo, divisao = null) {
     L.push('  2) frente.stl (ou corpo_frente dentro do 3MF em modo AMS) - painel');
   }
   L.push('     fino translucido. PLA BRANCO ou "natural" — e por onde a luz passa.');
+  if (geo.luzAms === 'letras') {
+    L.push('     (Aqui so as letras deixam passar a luz: a parte "opaca" do 3MF -');
+    L.push('     fundo e moldura - imprime-se em filamento preto/escuro.)');
+  } else if (geo.luzAms === 'contorno') {
+    L.push('     (A moldura a volta do desenho e a parte "opaca" do 3MF: filamento');
+    L.push('     preto/escuro, para cortar a luz no contorno.)');
+  }
   if (r.parametros.modo === 'ams') {
     L.push('  • cores (no mesmo 3MF da frente) - atribui um filamento do AMS a');
     L.push('     cada parte.');
