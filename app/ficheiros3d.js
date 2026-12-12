@@ -79,7 +79,7 @@ export async function tresMf(partes, nomeObjeto = 'porta-chaves') {
   // Marca "Made by PP3D" (só admin, lib/marca.js): embute-a na face de baixo, como mais uma parte
   const ctx = marcaCtx.getStore();
   if (ctx && ctx.aplica(nomeObjeto)) {
-    const r = await marcarPartes(partes, { cor: ctx.cor, nome: nomeObjeto });
+    const r = await marcarPartes(partes, { cor: ctx.cor, nome: nomeObjeto, alvo: ctx.alvo });
     (r.ok ? ctx.info : ctx.avisos).push(r.ok ? r.info : r.aviso);
     partes = r.partes;
   }

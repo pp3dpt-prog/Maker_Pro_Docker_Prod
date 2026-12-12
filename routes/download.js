@@ -25,7 +25,7 @@ import { aplicarLogo } from '../lib/logo.js';
 import { temLicencaComercial } from '../lib/licenca.js';
 import { ENGINE_VETOR, gerarFicheirosVetor, validarCaminhoImagem, obterVetor } from '../app/vetorPortachaves.js';
 import { tresMf, lerStl, stlBinario } from '../app/ficheiros3d.js';
-import { marcaCtx, marcarPartes, filtroFicheiros } from '../lib/marca.js';
+import { marcaCtx, marcarPartes, filtroFicheiros, alvoMarca } from '../lib/marca.js';
 import { fatiasParaTriangulos } from '../app/vetorGeom.js';
 import { construirCaixaLuzLogo, guiaCaixaLuzLogo } from '../app/caixaLuzLogo.js';
 import { vetorizarLinhasSvg } from '../app/vetorLinhas.js';
@@ -346,6 +346,7 @@ export async function downloadStl(req, res) {
     const ctxMarca = querMarca ? {
       aplica: filtroFicheiros(design.marca_pp3d.ficheiros),
       cor: /^#[0-9a-f]{6}$/i.test(params.cor_marca ?? '') ? params.cor_marca : '#159AE3',
+      alvo: alvoMarca(params),
       info: [], avisos: [],
     } : null;
     if (ctxMarca) marcaCtx.enterWith(ctxMarca);
@@ -879,7 +880,7 @@ export async function downloadStl(req, res) {
       for (const f of files) {
         if (!/\.stl$/i.test(f.name) || !ctxMarca.aplica(f.name)) continue;
         const nomeF = f.name.replace(/\.stl$/i, '');
-        const r = await marcarPartes([{ nome: nomeF, cor: '#F5F5F5', tri: lerStl(await fsp.readFile(f.path)) }], { cor: ctxMarca.cor, nome: nomeF });
+        const r = await marcarPartes([{ nome: nomeF, cor: '#F5F5F5', tri: lerStl(await fsp.readFile(f.path)) }], { cor: ctxMarca.cor, nome: nomeF, alvo: ctxMarca.alvo });
         if (!r.ok) { ctxMarca.avisos.push(r.aviso); continue; }
         ctxMarca.info.push(r.info);
         const p3 = f.path.replace(/\.stl$/i, '') + '_marca.3mf';
