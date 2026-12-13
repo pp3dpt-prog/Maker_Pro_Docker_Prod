@@ -17,6 +17,9 @@ const select = (label, options, def, extra = {}) => P({ default: def, ui: { labe
 const check = (label, def, extra = {}) => P({ type: 'boolean', default: def, ui: { label, widget: 'checkbox', ...extra } });
 const texto = (label, def, max) => P({ default: def, ui: { label, widget: 'text', maxLength: max } });
 const info = (text) => ({ order: 99, default: null, ui: { widget: 'info', text } });
+const PALETA_NATAL = [['#B91C1C', 'Vermelho'], ['#E0A526', 'Dourado'], ['#C0C0C0', 'Prateado'], ['#FFFFFF', 'Branco'], ['#111111', 'Preto'],
+  ['#15803D', 'Verde'], ['#1E3A8A', 'Azul'], ['#38BDF8', 'Azul claro'], ['#F472B6', 'Rosa'], ['#7C3AED', 'Roxo'], ['#6B3A1E', 'Castanho']].map(([hex, nome]) => ({ hex, nome }));
+const cor = (label, def) => P({ default: def, ui: { label, widget: 'color', paleta: PALETA_NATAL } });
 const oculto = (v) => ({ order: 0, default: v, ui: { widget: 'hidden' } });
 const VELA_INFO = 'Recomendamos velas LED (as cavidades são para velas de chá LED, 38 × 16 mm, com folga). Nunca uses velas a sério: o plástico amolece e arde.';
 
@@ -88,6 +91,23 @@ modelo('silhueta_porta', 'Silhueta de Natal para Porta', 'Cena de Natal em silhu
     espelhar: check('Virada para o outro lado', false),
     info_silhueta: info('🚪 Imprime deitada (a aba fica de pé, ao longo do chão da cena). A aba assenta em cima do aro da porta; fixa com fita-cola de dupla face ou massa adesiva. Fica muito bem a preto.'),
   }));
+modelo('bola_natal', 'Bola de Natal de Enroscar com Nome', 'Bola de Natal oca que se abre ao meio (as duas metades enroscam numa rosca) para pôr lá dentro um doce, um bilhete ou uma surpresa, com o nome em relevo à frente e argola para pendurar na árvore.',
+  ['bola', 'natal', 'enfeite', 'nome', 'personalizado', 'rosca', 'surpresa', 'árvore'], () => ({
+    deco: oculto('bola_natal'),
+    nome: texto('Nome', 'Maria', 14),
+    fonte: select('Tipo de letra', ['Luckiest Guy', 'Chewy', 'Baloo 2', 'Sigmar One', 'Pacifico', 'Lobster', 'Open Sans'], 'Luckiest Guy'),
+    diametro: slider('Diâmetro da bola', 50, 120, 1, 80, 'mm'),
+    parede: slider('Espessura da parede', 1.2, 3, 0.1, 1.6, 'mm'),
+    relevo_nome: slider('Relevo do nome', 0.6, 2, 0.1, 1, 'mm'),
+    argola: check('Argola para pendurar', true),
+    folga_rosca: slider('Folga da rosca', 0.2, 0.6, 0.05, 0.35, 'mm'),
+    impressao: select('Impressora', ['AMS (3MF multicor)', 'Sem AMS (um STL por peça)'], 'AMS (3MF multicor)'),
+    cor_cima: cor('Cor da metade de cima (com a argola)', '#B91C1C'),
+    cor_nome: cor('Cor do nome', '#E0A526'),
+    cor_baixo: cor('Cor da metade de baixo', '#B91C1C'),
+    cor_anel: cor('Cor do anel de rosca', '#FFFFFF'),
+    info_bola: info('🎄 Saem 3 peças, todas sem suportes: as duas metades com a abertura para baixo e o anel de rosca de pé. Enrosca o anel numa metade e a outra por cima, até as metades encostarem (o anel fica escondido lá dentro). O nome encolhe sozinho para caber. Com AMS recebes um 3MF com uma peça por cor (metade de cima, nome, metade de baixo e anel); sem AMS recebes um STL por peça e o nome sai na cor da metade de cima (pinta-o depois, se quiseres). Se a rosca ficar presa, aumenta a folga (0,4–0,5 mm); se ficar solta, diminui.'),
+  }));
 const Z = dados.arvore_zonas;
 modelo('arvore_nomes', 'Árvore de Natal com Nomes', 'Árvore de Natal plana com os nomes da família em relevo (um em cada ramo) e uma estrela, de pé numa base com duas velas LED à frente.',
   ['árvore', 'nomes', 'família', 'personalizado', 'LED', 'natal'], () => ({
@@ -105,10 +125,42 @@ modelo('arvore_nomes', 'Árvore de Natal com Nomes', 'Árvore de Natal plana com
   }), );
 
 const ajuste = {
+  // o nome mede-se no diâmetro nominal (100 mm): largura e letra escalam com o diâmetro, por isso
+  // o factor esc_nome não depende dele (bola_natal.scad: letra 16 % e largura 70 % do diâmetro)
+  bola_natal: { campos: ['nome'], largura_util: 70, largura_por_campo: { nome: 70 }, tamanho_por_campo: { nome: 16 } },
   arvore_nomes: {
     campos: ['nome1', 'nome2', 'nome3', 'nome4'], largura_util: Z[0][2],
     largura_por_campo: Object.fromEntries(Z.map((z, i) => [`nome${i + 1}`, z[2]])),
     tamanho_por_campo: Object.fromEntries(Z.map((z, i) => [`nome${i + 1}`, z[3]])),
+  },
+};
+
+// modelos com uma peça por cor (routes/download.js: gerarMulticor)
+const multicor = {
+  bola_natal: {
+    param_impressao: 'impressao',
+    partes: [
+      { modo: 'metade_cima', nome: 'Metade de cima', cor_param: 'cor_cima' },
+      { modo: 'nome', nome: 'Nome', cor_param: 'cor_nome' },
+      { modo: 'metade_baixo', nome: 'Metade de baixo', cor_param: 'cor_baixo' },
+      { modo: 'anel', nome: 'Anel de rosca', cor_param: 'cor_anel' },
+    ],
+    agrupar_por_cor: true,
+    sem_ams_ficheiros: [
+      { nome: 'metade_de_cima.stl', params: { modo: 'cima_solta' } },
+      { nome: 'metade_de_baixo.stl', params: { modo: 'baixo_solta' } },
+      { nome: 'anel_de_rosca.stl', params: { modo: 'anel_solto' } },
+    ],
+    texto_sem_ams: [
+      'Impressão sem AMS (uma peça de cada vez, cada uma na sua cor):',
+      '  1. metade_de_cima.stl — com o nome e a argola (o nome sai na mesma cor; podes pintá-lo depois).',
+      '  2. metade_de_baixo.stl',
+      '  3. anel_de_rosca.stl — imprime de pé, como sai.',
+      'As metades imprimem com a abertura na mesa, sem suportes.',
+      'Montagem: enrosca o anel numa metade e a outra por cima, até as metades encostarem.',
+      '',
+      'Dica: com AMS escolhe "AMS (3MF multicor)" e recebes um 3MF com uma peça por cor (o nome também).',
+    ],
   },
 };
 
@@ -118,7 +170,7 @@ const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
 for (const m of MODELOS) {
   if (!fs.existsSync(path.join(ROOT, `templates/decoracao/${m.id}.scad`))) throw new Error(`falta templates/decoracao/${m.id}.scad (montar.sh)`);
   const tpl = `// ${m.nome} — o modelo está em templates/decoracao/partes/${m.id}.scad (backend)\ninclude </app/templates/decoracao/${m.id}.scad>\n`;
-  const schema = { engine: 'openscad', version: 1, parameters: m.params, ...(ajuste[m.id] ? { ajuste_texto: ajuste[m.id] } : {}) };
+  const schema = { engine: 'openscad', version: 1, parameters: m.params, ...(ajuste[m.id] ? { ajuste_texto: ajuste[m.id] } : {}), ...(multicor[m.id] ? { multicor: multicor[m.id] } : {}) };
   const sql = `-- Gerado por scripts/insert_natal_deco.mjs — "${m.nome}" (rascunho, família Decoração)
 insert into prod_designs (id, nome, descricao, familia, estado, acesso_maker, disponivel_consumidor, capa_familia, usa_modo, tags, preco_creditos, scad_template, generation_schema, parametros_default)
 values (${q(m.id)}, ${q(m.nome)}, ${q(m.descricao)}, 'Decoração', 'rascunho', 'gratuito', false, false, false,
