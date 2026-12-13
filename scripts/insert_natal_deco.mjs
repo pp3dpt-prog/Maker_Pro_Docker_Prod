@@ -88,6 +88,19 @@ modelo('silhueta_porta', 'Silhueta de Natal para Porta', 'Cena de Natal em silhu
     espelhar: check('Virada para o outro lado', false),
     info_silhueta: info('🚪 Imprime deitada (a aba fica de pé, ao longo do chão da cena). A aba assenta em cima do aro da porta; fixa com fita-cola de dupla face ou massa adesiva. Fica muito bem a preto.'),
   }));
+modelo('bola_natal', 'Bola de Natal de Enroscar com Nome', 'Bola de Natal oca que se abre ao meio (as duas metades enroscam numa rosca) para pôr lá dentro um doce, um bilhete ou uma surpresa, com o nome em relevo à frente e argola para pendurar na árvore.',
+  ['bola', 'natal', 'enfeite', 'nome', 'personalizado', 'rosca', 'surpresa', 'árvore'], () => ({
+    deco: oculto('bola_natal'),
+    nome: texto('Nome', 'Maria', 14),
+    fonte: select('Tipo de letra', ['Luckiest Guy', 'Chewy', 'Baloo 2', 'Sigmar One', 'Pacifico', 'Lobster', 'Open Sans'], 'Luckiest Guy'),
+    diametro: slider('Diâmetro da bola', 50, 120, 1, 80, 'mm'),
+    parede: slider('Espessura da parede', 1.2, 3, 0.1, 1.6, 'mm'),
+    relevo_nome: slider('Relevo do nome', 0.6, 2, 0.1, 1, 'mm'),
+    argola: check('Argola para pendurar', true),
+    folga_rosca: slider('Folga da rosca', 0.2, 0.6, 0.05, 0.35, 'mm'),
+    pecas: select('Peças', ['Bola completa (3 peças)', 'Só a metade de cima', 'Só a metade de baixo', 'Só a rosca'], 'Bola completa (3 peças)'),
+    info_bola: info('🎄 Saem 3 peças, todas sem suportes: as duas metades com a abertura para baixo e a rosca de pé. Enrosca a rosca numa metade e a outra por cima, até as metades encostarem. O nome encolhe sozinho para caber. Se a rosca ficar presa, aumenta a folga (0,4–0,5 mm); se ficar solta, diminui. Dica: a metade de cima pode sair numa cor e a de baixo noutra, e o nome pode pintar-se à mão ou no slicer (pintura multicor, para impressoras com AMS).'),
+  }));
 const Z = dados.arvore_zonas;
 modelo('arvore_nomes', 'Árvore de Natal com Nomes', 'Árvore de Natal plana com os nomes da família em relevo (um em cada ramo) e uma estrela, de pé numa base com duas velas LED à frente.',
   ['árvore', 'nomes', 'família', 'personalizado', 'LED', 'natal'], () => ({
@@ -105,6 +118,9 @@ modelo('arvore_nomes', 'Árvore de Natal com Nomes', 'Árvore de Natal plana com
   }), );
 
 const ajuste = {
+  // o nome mede-se no diâmetro nominal (100 mm): largura e letra escalam com o diâmetro, por isso
+  // o factor esc_nome não depende dele (bola_natal.scad: letra 16 % e largura 70 % do diâmetro)
+  bola_natal: { campos: ['nome'], largura_util: 70, largura_por_campo: { nome: 70 }, tamanho_por_campo: { nome: 16 } },
   arvore_nomes: {
     campos: ['nome1', 'nome2', 'nome3', 'nome4'], largura_util: Z[0][2],
     largura_por_campo: Object.fromEntries(Z.map((z, i) => [`nome${i + 1}`, z[2]])),
