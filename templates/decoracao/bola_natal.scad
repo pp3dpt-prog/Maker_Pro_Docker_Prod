@@ -109,8 +109,8 @@ NATAL_MOLDURAS = [["Círculo", [[50,50],[49.8,54.4],[49.2,58.7],[48.3,62.9],[47,
 //     chanfradas nas duas pontas. Enrosca-se numa metade e depois a outra enrosca por cima;
 //     o anel é mais curto que as duas cintas juntas, por isso as metades encostam no equador.
 // Parâmetros: diametro (50–120), parede (1.2–3), nome, fonte, relevo_nome (0.6–2), argola,
-//   folga_rosca (0.2–0.6), pecas ("Bola completa (3 peças)" | "Só a metade de cima" |
-//   "Só a metade de baixo" | "Só a rosca"). esc_nome (0–1): calculado pelo servidor
+//   folga_rosca (0.2–0.6), modo (ver bola_natal(), mais abaixo; as cores das peças vêm de
+//   generation_schema.multicor: cor_cima, cor_nome, cor_baixo, cor_anel). esc_nome (0–1): calculado pelo servidor
 //   (lib/textFit.js) para o nome caber em 70 % do diâmetro (letra de 16 % do diâmetro).
 // O nome é projetado de frente na esfera (visto de frente lê-se como texto plano).
 // A mesma conta está em Maker_Pro_Frontend_Prod/lib/natalDeco.ts (bolaNatal) — se mudares
@@ -123,7 +123,7 @@ function _fonte() = is_undef(fonte) ? "Luckiest Guy" : fonte;
 function _nome() = is_undef(nome) ? "Maria" : nome;
 function _escN() = is_undef(esc_nome) ? 1 : esc_nome;
 function _arg()  = _sim(is_undef(argola) ? true : argola);
-function _pecas() = is_undef(pecas) ? "Bola completa (3 peças)" : pecas;
+function _modo() = is_undef(modo) ? "tudo" : modo;
 
 // medidas derivadas (iguais em natalDeco.ts)
 BN_P = 2.5;                                   // passo da rosca
@@ -204,6 +204,9 @@ module bn_argola() {
     }
 }
 
+// metade de cima sem o nome (o nome entra 0,6 mm na casca: tira-se, para as peças do 3MF não se
+// sobreporem) — e com o nome, para quem imprime numa cor só
+module bn_cima_sem_nome() { difference() { union() { bn_metade(); if (_arg()) bn_argola(); } bn_nome(); } }
 module bn_cima()  { bn_metade(); bn_nome(); if (_arg()) bn_argola(); }
 module bn_baixo() { bn_metade(); }
 
@@ -215,15 +218,20 @@ module bn_rosca_anel() {
             [_bn_anel(function(a) rI, 0), _bn_anel(function(a) rI, Hr)]);
 }
 
+// modo (AMS: uma peça por cor no 3MF, já nas posições finais):
+//   "tudo" (omissão) — as 3 peças lado a lado, o nome na metade de cima
+//   "metade_cima" (sem o nome) | "nome" | "metade_baixo" | "anel" — cada parte no seu lugar
+//   "cima_solta" | "baixo_solta" | "anel_solto" — cada peça sozinha, ao centro (sem AMS, um STL por cor)
 module bola_natal() {
-    p = _pecas(); R = _R(); g = 6;
-    if (p == "Só a metade de cima") bn_cima();
-    else if (p == "Só a metade de baixo") bn_baixo();
-    else if (p == "Só a rosca") bn_rosca_anel();
-    else {
-        translate([-(R + g / 2), 0, 0]) bn_cima();
-        translate([R + g / 2, 0, 0]) bn_baixo();
-        translate([0, R + g + _rT(), 0]) bn_rosca_anel();
-    }
+    m = _modo(); R = _R(); g = 6;
+    pc = [-(R + g / 2), 0, 0]; pb = [R + g / 2, 0, 0]; pa = [0, R + g + _rT(), 0];
+    if (m == "cima_solta") bn_cima();
+    else if (m == "baixo_solta") bn_baixo();
+    else if (m == "anel_solto") bn_rosca_anel();
+    else if (m == "metade_cima") translate(pc) bn_cima_sem_nome();
+    else if (m == "nome") translate(pc) bn_nome();
+    else if (m == "metade_baixo") translate(pb) bn_baixo();
+    else if (m == "anel") translate(pa) bn_rosca_anel();
+    else { translate(pc) bn_cima(); translate(pb) bn_baixo(); translate(pa) bn_rosca_anel(); }
 }
 bola_natal();
