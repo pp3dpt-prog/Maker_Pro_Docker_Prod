@@ -22,6 +22,7 @@ import { GERADORES_ILUMINARIA, gerarIluminaria, trisParaStl } from '../app/ilumi
 import { scadVars }           from '../lib/scad.js';
 import { aplicarAjusteTexto } from '../lib/textFit.js';
 import { aplicarLogo } from '../lib/logo.js';
+import { aplicarBaseFechada } from '../lib/baseFechada.js';
 import { temLicencaComercial } from '../lib/licenca.js';
 import { ENGINE_VETOR, gerarFicheirosVetor, validarCaminhoImagem, obterVetor } from '../app/vetorPortachaves.js';
 import { tresMf, lerStl, stlBinario } from '../app/ficheiros3d.js';
@@ -368,6 +369,8 @@ export async function downloadStl(req, res) {
     aplicarAjusteTexto(design.generation_schema, paramsNormalizados);
     // Logótipo (generation_schema.logo): o caminho tem de ser do próprio utilizador
     await aplicarLogo(design.generation_schema, paramsNormalizados, user.id);
+    // "Fundo todo fechado": silhueta cheia da imagem para a base (lib/baseFechada.js)
+    aplicarBaseFechada(design.generation_schema, paramsNormalizados);
 
     // Porta-chaves de imagem a cores (SVG/PNG → cores vetoriais; STL/ZIP/3MF)
     const isVetor = design.generation_schema?.engine === ENGINE_VETOR;

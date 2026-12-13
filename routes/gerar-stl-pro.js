@@ -20,6 +20,7 @@ import { fileURLToPath } from 'url';
 import { dirname }       from 'path';
 import { aplicarAjusteTexto } from '../lib/textFit.js';
 import { aplicarLogo } from '../lib/logo.js';
+import { aplicarBaseFechada } from '../lib/baseFechada.js';
 import { temLicencaComercial } from '../lib/licenca.js';
 import { scadVars } from '../lib/scad.js';
 import { lerStl, stlBinario } from '../app/ficheiros3d.js';
@@ -462,6 +463,8 @@ export async function gerarStlPro(req, res) {
     aplicarAjusteTexto(design.generation_schema, params);
     // Logótipo (generation_schema.logo): silhueta em mm; o caminho tem de ser do utilizador
     await aplicarLogo(design.generation_schema, params, user.id);
+    // "Fundo todo fechado": silhueta cheia da imagem para a base (lib/baseFechada.js)
+    aplicarBaseFechada(design.generation_schema, params);
 
     const renderMode = String(mode || 'preview').toLowerCase() === 'preview' ? 'preview' : 'final';
     const qualityFn  = renderMode === 'preview'
