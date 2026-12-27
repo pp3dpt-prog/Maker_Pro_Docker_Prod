@@ -309,7 +309,7 @@ function simplificarAnel(pts, tolPx) {
 }
 const SIMPLIFICAR_TOL_PX = 1.5;
 
-async function tracar(mascara, W, H) {
+export async function tracar(mascara, W, H, tolPx = SIMPLIFICAR_TOL_PX) {
   const img = new Jimp(W, H, 0xffffffff);
   const d = img.bitmap.data;
   for (let i = 0; i < W * H; i++) if (mascara[i]) { d[i * 4] = 0; d[i * 4 + 1] = 0; d[i * 4 + 2] = 0; }
@@ -319,7 +319,7 @@ async function tracar(mascara, W, H) {
   const tag = p.getPathTag();
   const m = /\sd="([^"]*)"/.exec(tag);
   if (!m) return [];
-  return caminhoParaAneis(m[1]).map(a => simplificarAnel(a, SIMPLIFICAR_TOL_PX));
+  return caminhoParaAneis(m[1]).map(a => simplificarAnel(a, tolPx));
 }
 
 // ── Âncoras para o furo ──────────────────────────────────────────────────────

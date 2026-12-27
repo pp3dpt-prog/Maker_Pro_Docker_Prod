@@ -12,7 +12,7 @@ import { guiaCoresPdf } from './guiaCores.js';
 
 const FONTS_DIR = process.env.FONTS_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fonts');
 const cache = new Map();
-function glifoDe(id) {
+export function glifoDe(id) {
   const f = fonteTermo(id);
   if (!cache.has(f.ttf)) {
     const buf = fs.readFileSync(path.join(FONTS_DIR, f.ttf));

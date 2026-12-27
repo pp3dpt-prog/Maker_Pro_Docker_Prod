@@ -33,6 +33,8 @@ import { fatiasParaTriangulos } from '../app/vetorGeom.js';
 import { construirCaixaLuzLogo, guiaCaixaLuzLogo } from '../app/caixaLuzLogo.js';
 import { vetorizarLinhasSvg } from '../app/vetorLinhas.js';
 import { construirCaixaLuzNeon, guiaCaixaLuzNeon } from '../app/caixaLuzNeon.js';
+import { ficheirosQuadro } from '../app/quadroFicheiros.js';
+import { ENGINE_QUADRO } from '../app/quadroFoto.js';
 
 const OPENSCAD_BIN = 'openscad';
 const TMP_DIR = path.join(process.cwd(), 'tmp');
@@ -388,7 +390,9 @@ export async function downloadStl(req, res) {
     const isTermo = tipo === 'termoformagem-molde' || tipo === 'termoformagem-enfeite';
     const isCaixaLuzLogo = tipo === 'caixa-luz-logo';
     const isCaixaLuzNeon = tipo === 'caixa-luz-neon';
-    if (!isVetor && !isCubo && !isCaixaLuzLito && !isTermo && !isCaixaLuzLogo && !isCaixaLuzNeon && typeof paramsNormalizados.image_path === 'string' && paramsNormalizados.image_path.startsWith('uploads/')) {
+    const isQuadro = tipo === ENGINE_QUADRO;
+    if (isQuadro) validarCaminhoImagem(paramsNormalizados.image_path, user.id);
+    if (!isVetor && !isQuadro && !isCubo && !isCaixaLuzLito && !isTermo && !isCaixaLuzLogo && !isCaixaLuzNeon && typeof paramsNormalizados.image_path === 'string' && paramsNormalizados.image_path.startsWith('uploads/')) {
       const imgUid = uuid();
       const rawPath  = path.join(TMP_DIR, `img_raw_${imgUid}.png`);
       const procPath = path.join(TMP_DIR, `img_proc_${imgUid}.png`);
@@ -700,6 +704,13 @@ export async function downloadStl(req, res) {
       const guiaPath = `${base}_guia.txt`;
       await fsp.writeFile(guiaPath, guiaCaixaLuzNeon(resN), 'ascii');
       files.push({ name: 'guia_caixa_luz_neon.txt', path: guiaPath });
+    } else if (isQuadro) {
+      // Quadro com a foto do cliente: padrão (3MF ou STL com uma troca de cor) ou tule (STL com pausa)
+      for (const f of await ficheirosQuadro(paramsNormalizados.image_path, paramsNormalizados)) {
+        const p = `${base}_${f.name}`;
+        await fsp.writeFile(p, f.buffer);
+        files.push({ name: f.name, path: p });
+      }
     } else if (isVetor) {
       const nomeBase = String(design.nome || 'porta-chaves').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').toLowerCase() || 'porta-chaves';
       for (const f of await gerarFicheirosVetor(paramsNormalizados.image_path, paramsNormalizados, nomeBase)) {
