@@ -1,4 +1,5 @@
-# Gera scripts/insert_bordado_contas.sql: ponto cruz (porta-chaves, etiqueta, moldura) e contas com letras.
+# Gera scripts/insert_bordado_contas.sql: ponto cruz (porta-chaves, etiqueta, moldura) e contas com letras,
+# e scripts/insert_candeeiro_modular.sql: candeeiro de peças empilhadas.
 # As paletas de cor são copiadas do ambientador_carro (a mesma lista de cores do site).
 import json, os
 R = os.path.dirname(os.path.abspath(__file__))
@@ -60,15 +61,34 @@ D.append(("contas_letras","Contas com Letras — Nomes e Candeeiro","Casa & Deco
   impressao=imp(["AMS (letras embutidas)","Sem AMS (letras à parte, para colar)"]),
   cor_contas=cor(21,"Cor das contas","#FFFFFF"),cor_letras=cor(22,"Cor das letras","#111111"),cor_base=cor(23,"Cor da base","#1E3A8A",cb),cor_abajur=cor(24,"Cor do abajur","#FFFFFF",cab),
   info_contas=info("🔤 Uma conta por letra, com encaixe hexagonal para ficarem todas viradas para a frente. Imprimem sem suportes. Candeeiro: usa só um casquilho E14 com marcação CE e lâmpada LED até 6 W, nunca incandescente; imprime o topo e o abajur em PETG. A ligação a 230 V deve ser feita por quem saiba, e as instruções vão com o ficheiro."))))
-out=["-- Ponto cruz e contas com letras (gerado por scripts/bordado_contas_schema.py). Entram como rascunho."]
-for id,nome,fam,ger,desc,tags,par in D:
+PC=["Esfera","Cubo","Disco","Gomos","Torcido","Bola de futebol","Bola de basquetebol","Bola de ténis","Conta com letra"]
+PO=["Cubo","Bola de futebol","Bola de basquetebol","Bola de ténis","Gomos","Esfera"]
+PH=["#1E3A8A","#FFFFFF","#F97316","#FACC15","#16A34A","#FFFFFF"]
+vis=lambda i: dict(num_pecas=dict(min=i)) if i>3 else None
+pecas={f"peca_{i}":sel(1+i,f"Peça {i}"+(" (em baixo)" if i==1 else ""),PO[i-1],PC,vis(i)) for i in range(1,7)}
+cores={f"cor_{i}":cor(20+i,f"Cor da peça {i}"+(" (em baixo)" if i==1 else ""),PH[i-1],vis(i)) for i in range(1,7)}
+CM=("candeeiro_modular","Candeeiro Modular de Peças Empilhadas","Casa & Decoração","candeeiro-modular",
+ "Candeeiro de mesa feito de peças que se empilham e trocam: esferas, cubos, discos, bolas de futebol, basquetebol e ténis, e contas com letras. De 3 a 6 peças, com base e abajur, para casquilho E14 e lâmpada LED.",
+ ["candeeiro","modular","desporto","futebol","basquetebol","ténis","letras","quarto","decoração","personalizado"],
+ dict(peca_pp3d=hid("candeeiro-modular"),num_pecas=sl(1,"Número de peças",4,3,6,unit=None),**pecas,
+  letras=txt(8,"Letras ou números, de cima para baixo (um por cada \"Conta com letra\"; * faz um coração)","",6),fonte=sel(9,"Tipo de letra","Baloo 2",F),
+  tamanho=sl(10,"Tamanho das peças",50,46,60),abajur=sel(11,"Abajur","Com abajur",["Com abajur","Sem abajur"]),folga=sl(13,"Folga dos encaixes (aumenta se ficarem apertados)",0.25,0.1,0.5,0.05),
+  impressao=imp(["AMS (desenhos e letras embutidos)","Sem AMS (desenhos gravados, letras para colar)"]),
+  cores_bolas=sel(20.5,"Cores das bolas","Cores clássicas",["Cores clássicas","À minha escolha"]),**cores,
+  cor_detalhes=cor(27,"Cor das letras (e das linhas das bolas, se escolheres as cores)","#111111"),cor_base=cor(28,"Cor da base","#1E3A8A"),cor_abajur=cor(29,"Cor do abajur","#FFFFFF",dict(abajur=dict(eq="Com abajur"))),
+  info_candeeiro=info("💡 Escolhe as peças de baixo para cima; encaixam todas umas nas outras e podes trocá-las depois, também pelas contas com letras feitas para candeeiro. Imprimem sem suportes. Usa só um casquilho E14 com marcação CE e lâmpada LED até 6 W, nunca incandescente; imprime o topo e o abajur em PETG e a base com 100 % de enchimento. A ligação a 230 V deve ser feita por quem saiba, e as instruções vão com o ficheiro.")))
+def gera(ficheiro,titulo,D):
+  out=[titulo]
+  for id,nome,fam,ger,desc,tags,par in D:
     sch=dict(gerador=ger,version=1,parameters=par)
     out.append(f"""insert into prod_designs (id, nome, descricao, tags, familia, estado, acesso_maker, generation_schema)
 values ('{id}', '{nome}', '{desc}', array[{','.join("'"+t+"'" for t in tags)}], '{fam}', 'rascunho', 'gratuito', $js${json.dumps(sch,ensure_ascii=False,separators=(',',':'))}$js$::jsonb)
 on conflict (id) do update set nome = excluded.nome, descricao = excluded.descricao, tags = excluded.tags, generation_schema = excluded.generation_schema;""")
-ids=','.join("'"+d[0]+"'" for d in D)
-out.append(f"""update prod_designs d set generation_schema = jsonb_set(d.generation_schema, '{{parameters}}',
+  ids=','.join("'"+d[0]+"'" for d in D)
+  out.append(f"""update prod_designs d set generation_schema = jsonb_set(d.generation_schema, '{{parameters}}',
   (select jsonb_object_agg(k, case when v->'ui'->>'widget' = 'color' then jsonb_set(v, '{{ui,paleta}}', (select generation_schema->'parameters'->'cor_corpo'->'ui'->'paleta' from prod_designs where id = 'ambientador_carro')) else v end)
    from jsonb_each(d.generation_schema->'parameters') as e(k, v)))
 where d.id in ({ids});""")
-open(f"{R}/insert_bordado_contas.sql","w",encoding="utf-8").write('\n'.join(out)+'\n')
+  open(f"{R}/{ficheiro}","w",encoding="utf-8").write('\n'.join(out)+'\n')
+gera("insert_bordado_contas.sql","-- Ponto cruz e contas com letras (gerado por scripts/bordado_contas_schema.py). Entram como rascunho.",D)
+gera("insert_candeeiro_modular.sql","-- Candeeiro modular (gerado por scripts/bordado_contas_schema.py). Entra como rascunho.",[CM])

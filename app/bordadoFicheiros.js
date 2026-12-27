@@ -1,11 +1,11 @@
-// Ficheiros dos geradores de app/bordadoContas.js (ponto cruz e contas com letras):
+// Ficheiros dos geradores de app/bordadoContas.js (ponto cruz, contas com letras e candeeiro modular):
 //   com AMS → 3MF com uma peça por cor + guia de cores; sem AMS → um STL por peça.
 //   Base, topo e abajur do candeeiro vão sempre à parte (uma só cor, outro material).
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import opentype from 'opentype.js';
-import { gerarBordadoContas, partesNaMesa, arrumar, guiaBordadoContas, GERADOR_CONTAS } from './bordadoContas.js';
+import { gerarBordadoContas, partesNaMesa, arrumar, guiaBordadoContas, GERADOR_PONTO_CRUZ, GERADOR_CONTAS, GERADOR_CANDEEIRO } from './bordadoContas.js';
 import { fonteTermo, glifoDeOpentype } from './termoformagem.js';
 import { stlBinario, tresMf } from './ficheiros3d.js';
 import { guiaCoresPdf } from './guiaCores.js';
@@ -41,13 +41,18 @@ export async function ficheirosBordado(gerador, params, { titulo = 'pp3d', nomeB
   const soltas = ['base', 'topo', 'abajur'];
   if (r.semAms) {
     if (gerador === GERADOR_CONTAS) { stl('contas', (i) => i.startsWith('conta_')); stl('letras', (i) => i.startsWith('letra_')); }
+    else if (gerador === GERADOR_CANDEEIRO) {
+      const nome = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').toLowerCase();
+      for (const o of r.objetos.filter((q) => q.id.startsWith('peca_'))) stl(`${o.id}_${nome(o.tipo)}`, (i) => i === o.id);
+      stl('letras', (i) => i.startsWith('letra_'));
+    }
     else for (const o of [...r.objetos]) stl(o.id, (i) => i === o.id);
   } else {
-    const partes = partesNaMesa({ objetos: arrumar(r.objetos.filter((o) => gerador !== GERADOR_CONTAS || !soltas.includes(o.id))) });
+    const partes = partesNaMesa({ objetos: arrumar(r.objetos.filter((o) => gerador === GERADOR_PONTO_CRUZ || !soltas.includes(o.id))) });
     out.push({ name: `${nomeBase}.3mf`, buffer: await tresMf(partes, nomeBase) });
     out.push({ name: 'Como_atribuir_as_cores.pdf', buffer: await guiaCoresPdf({ titulo, partes }) });
   }
-  if (gerador === GERADOR_CONTAS) for (const n of soltas) stl(n, (i) => i === n);
+  if (gerador !== GERADOR_PONTO_CRUZ) for (const n of soltas) stl(n, (i) => i === n);
   out.push({ name: 'LEIA-ME.txt', buffer: Buffer.from(guiaBordadoContas(gerador, params ?? {}, r), 'utf8') });
   return out;
 }
