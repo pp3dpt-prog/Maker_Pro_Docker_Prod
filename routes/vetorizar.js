@@ -12,6 +12,8 @@ import { createClient } from '@supabase/supabase-js';
 import { obterVetor, validarCaminhoImagem } from '../app/vetorPortachaves.js';
 import { obterRetrato } from '../app/quadroFicheiros.js';
 import { ENGINE_QUADRO } from '../app/quadroFoto.js';
+import { obterRetratoStencil } from '../app/stencilFicheiros.js';
+import { ENGINE_STENCIL } from '../app/stencilFoto.js';
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 
@@ -25,7 +27,8 @@ export async function vetorizar(req, res) {
     const { image_path, ...params } = req.body || {};
     validarCaminhoImagem(image_path, data.user.id);
 
-    const vetor = params.engine === ENGINE_QUADRO ? await obterRetrato(image_path, params) : await obterVetor(image_path, params);
+    const vetor = params.engine === ENGINE_QUADRO ? await obterRetrato(image_path, params)
+      : params.engine === ENGINE_STENCIL ? await obterRetratoStencil(image_path, params) : await obterVetor(image_path, params);
     return res.json({ ok: true, vetor });
   } catch (err) {
     console.error('vetorizar error:', err.message);

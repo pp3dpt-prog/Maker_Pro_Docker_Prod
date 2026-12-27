@@ -268,3 +268,6 @@ export function guiaQuadro(r) {
   if (r.avisos.length) L.push('', 'Avisos:', ...r.avisos.map((a) => `  ! ${a}`));
   return L.join('\r\n') + '\r\n';
 }
+
+// peças usadas também pelo stencil (app/stencilFoto.js)
+export { uni, dif, inter, off, tracos, ret, elipse, bb, areaMm, exteriores, textoNaZona, contorno, num, de, passo, cor, P };

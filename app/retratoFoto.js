@@ -36,7 +36,7 @@ export function opcoesRetrato(p = {}) {
     contorno: !(p.contorno === 0 || p.contorno === false || p.contorno === '0'),
     // no tule cada pedaço solto tem de se agarrar sozinho à mesa: só ficam os maiores
     // altura da janela que a pessoa ocupa: deixa espaço para a argola e para a curva (ou a reentrância) de cima
-    ocupa: p.forma === 'Coração' ? Math.max(0.5, 0.97 - (0.22 * num(p.altura, 150, 100, 250)) / num(p.janela_a, 140, 40, 400)) : ({ Oval: 0.86, Arco: 0.9 }[p.forma] ?? 0.92),
+    ocupa: p.ocupa > 0 ? num(p.ocupa, 0.92, 0.3, 1) : p.forma === 'Coração' ? Math.max(0.5, 0.97 - (0.22 * num(p.altura, 150, 100, 250)) / num(p.janela_a, 140, 40, 400)) : ({ Oval: 0.86, Arco: 0.9 }[p.forma] ?? 0.92),
     solto: String(p.fundo ?? '').toLowerCase() === 'tule',
   };
 }

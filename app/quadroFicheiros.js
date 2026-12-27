@@ -27,8 +27,8 @@ async function lerFoto(caminho) {
 }
 
 /** Contornos do retrato para os parâmetros do quadro (a janela sai da forma, da moldura e do texto). */
-export async function obterRetrato(caminho, params) {
-  const { janela } = planoQuadro(params), o = opcoesRetrato({ ...params, janela_l: janela.l, janela_a: janela.a });
+export async function obterRetrato(caminho, params, janela = planoQuadro(params).janela) {
+  const o = opcoesRetrato({ ...params, janela_l: janela.l, janela_a: janela.a });
   const k = `${caminho}|${JSON.stringify(o)}`;
   if (retratos.has(k)) return guardar(retratos, k, retratos.get(k), 16);
   return guardar(retratos, k, await retratoDaFoto(await lerFoto(caminho), o), 16);
