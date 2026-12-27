@@ -67,12 +67,20 @@ PH=["#1E3A8A","#FFFFFF","#F97316","#FACC15","#16A34A","#FFFFFF"]
 vis=lambda i: dict(num_pecas=dict(min=i)) if i>3 else None
 pecas={f"peca_{i}":sel(1+i,f"Peça {i}"+(" (em baixo)" if i==1 else ""),PO[i-1],PC,vis(i)) for i in range(1,7)}
 cores={f"cor_{i}":cor(20+i,f"Cor da peça {i}"+(" (em baixo)" if i==1 else ""),PH[i-1],vis(i)) for i in range(1,7)}
+EF=["Plissado","Liso","Torcido","Ondas","Facetado","Acolchoado","Estrelas recortadas","Corações recortados","Bolinhas recortadas","Nome luminoso"]
+ab=lambda *ef: dict(abajur=dict(eq="Com abajur"),**({"efeito_abajur":{"in":list(ef)}} if ef else {}))
+ABJ=dict(efeito_abajur=sel(11.1,"Efeito do abajur","Plissado",EF,ab()),
+  nome_abajur=txt(11.2,"Nome no abajur (à frente e atrás; brilha com a luz acesa)","MARIA",14),tamanho_nome_abajur=sl(11.3,"Tamanho do nome (encolhe sozinho para caber)",34,14,60,vis=ab("Nome luminoso")),
+  relevo_abajur=sel(11.4,"Intensidade do efeito","Média",["Suave","Média","Forte"],ab(*[e for e in EF if e not in ("Liso","Facetado","Nome luminoso")])),
+  detalhe_abajur=sel(11.5,"Tamanho do desenho","Médio",["Largo","Médio","Fino"],ab(*[e for e in EF if e not in ("Liso","Nome luminoso")])),
+  forma_abajur=sel(11.6,"Forma do abajur","Cónico",["Cónico","Direito","Redondo","Sino"],ab()),altura_abajur=sl(11.7,"Altura do abajur",150,110,200,5,vis=ab()))
+ABJ["nome_abajur"]["ui"]["visible_when"]=ab("Nome luminoso")
 CM=("candeeiro_modular","Candeeiro Modular de Peças Empilhadas","Casa & Decoração","candeeiro-modular",
- "Candeeiro de mesa feito de peças que se empilham e trocam: esferas, cubos, discos, bolas de futebol, basquetebol e ténis, e contas com letras. De 3 a 6 peças, com base e abajur, para casquilho E14 e lâmpada LED.",
+ "Candeeiro de mesa feito de peças que se empilham e trocam: esferas, cubos, discos, bolas de futebol, basquetebol e ténis, e contas com letras. De 3 a 6 peças, com base e abajur personalizável (dez efeitos, até com o nome a brilhar), para casquilho E14 e lâmpada LED.",
  ["candeeiro","modular","desporto","futebol","basquetebol","ténis","letras","quarto","decoração","personalizado"],
  dict(peca_pp3d=hid("candeeiro-modular"),num_pecas=sl(1,"Número de peças",4,3,6,unit=None),**pecas,
   letras=txt(8,"Letras ou números, de cima para baixo (um por cada \"Conta com letra\"; * faz um coração)","",6),fonte=sel(9,"Tipo de letra","Baloo 2",F),
-  tamanho=sl(10,"Tamanho das peças",50,46,60),abajur=sel(11,"Abajur","Com abajur",["Com abajur","Sem abajur"]),folga=sl(13,"Folga dos encaixes (aumenta se ficarem apertados)",0.25,0.1,0.5,0.05),
+  tamanho=sl(10,"Tamanho das peças",50,46,60),abajur=sel(11,"Abajur","Com abajur",["Com abajur","Sem abajur"]),**ABJ,folga=sl(13,"Folga dos encaixes (aumenta se ficarem apertados)",0.25,0.1,0.5,0.05),
   impressao=imp(["AMS (desenhos e letras embutidos)","Sem AMS (desenhos gravados, letras para colar)"]),
   cores_bolas=sel(20.5,"Cores das bolas","Cores clássicas",["Cores clássicas","À minha escolha"]),**cores,
   cor_detalhes=cor(27,"Cor das letras (e das linhas das bolas, se escolheres as cores)","#111111"),cor_base=cor(28,"Cor da base","#1E3A8A"),cor_abajur=cor(29,"Cor do abajur","#FFFFFF",dict(abajur=dict(eq="Com abajur"))),

@@ -387,8 +387,146 @@ function encaixe(af, canal, esp, folga) {
   return { furoCanal, femea, macho };
 }
 
+// ── abajur: forma + altura + efeito ──
+export const EFEITOS_ABAJUR = ['Plissado', 'Liso', 'Torcido', 'Ondas', 'Facetado', 'Acolchoado', 'Estrelas recortadas', 'Corações recortados', 'Bolinhas recortadas', 'Nome luminoso'];
+export const FORMAS_ABAJUR = ['Cónico', 'Direito', 'Redondo', 'Sino'];
+const LISO_BASE = 4;                                                   // os primeiros mm são lisos: é onde a aranha se funde à parede
+/** Contorno (polar, ρ(φ) com ρ ≤ 1) dos recortes e ângulos dos bicos. */
+const RECORTES = {
+  'Bolinhas recortadas': { rho: () => 0.92, bicos: [] },
+  'Estrelas recortadas': (() => {
+    const pts = Array.from({ length: 10 }, (_, i) => { const a = PI / 2 + (PI * i) / 5, r = i % 2 ? 0.46 : 1.08; return [r * Math.cos(a), r * Math.sin(a)]; });
+    return { rho: (f) => raioPoligono(pts, f), bicos: pts.map(([x, y]) => Math.atan2(y, x)) };
+  })(),
+  'Corações recortados': (() => {
+    const pts = Array.from({ length: 90 }, (_, i) => { const t = (2 * PI * i) / 90; return [Math.sin(t) ** 3, (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t) + 2) / 16]; });
+    return { rho: (f) => raioPoligono(pts, f), bicos: [PI / 2, -PI / 2] };
+  })(),
+};
+/** Distância do centro à borda de um polígono em estrela, na direção f. */
+function raioPoligono(pts, f) {
+  const c = Math.cos(f), s = Math.sin(f);
+  let m = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length], dx = bx - ax, dy = by - ay, det = dx * s - dy * c;
+    if (Math.abs(det) < 1e-12) continue;
+    const t = (ay * dx - ax * dy) / det, u = (ay * c - ax * s) / det;
+    if (t > 0 && u >= -1e-6 && u <= 1 + 1e-6) m = Math.max(m, t);
+  }
+  return m;
+}
+/** Malha fechada do abajur (abertura maior na mesa) → { partes: [{ id, tri }], ri: alcance da aranha, hA, efeito }. */
+function malhaAbajur(p, s, glifo, final) {
+  const hA = num(p.altura_abajur, Math.max(150, s * 2.6), 110, 200), rb = Math.max(62, s * 1.25);
+  const forma = FORMAS_ABAJUR.includes(p.forma_abajur) ? p.forma_abajur : 'Cónico';
+  let efeito = EFEITOS_ABAJUR.includes(p.efeito_abajur) ? p.efeito_abajur : 'Plissado';
+  const nome = efeito === 'Nome luminoso' ? String(p.nome_abajur ?? '').trim() : '';
+  if (efeito === 'Nome luminoso' && (!nome || !glifo)) efeito = 'Liso';
+  const forca = { Suave: 0.6, Forte: 1.25 }[p.relevo_abajur] ?? 1, fino = { Largo: 0, Fino: 2 }[p.detalhe_abajur] ?? 1;
+  const perfil = (z) => {
+    const t = Math.max(0, Math.min(1, (z - LISO_BASE) / (hA - LISO_BASE)));
+    if (forma === 'Direito') return rb;
+    if (forma === 'Redondo') return rb * (0.82 + 0.2 * Math.sin(PI * (0.06 + 0.88 * t)));
+    if (forma === 'Sino') return rb * (0.6 + 0.4 * (1 - t) ** 2.2);
+    return rb * (1 - 0.32 * t);
+  };
+  const sobe = (z) => { const t = Math.max(0, Math.min(1, (z - LISO_BASE) / 10)); return t * t * (3 - 2 * t); };
+  const r0 = perfil(0), tri = [], luz = [];
+  const pt = (t, r, z) => [r * Math.cos(t), r * Math.sin(t), z];
+  const q = (dst, A, B, D, F) => { dst.push(...A, ...B, ...D, ...A, ...D, ...F); };
+  const passos = (a, b, d) => { const n = Math.max(1, Math.ceil((b - a) / d)); return Array.from({ length: n }, (_, i) => a + ((b - a) * i) / n); };
+  /** Grelha N colunas × zs entre re(i, z) e rd(i, z). `marca(i, k)`: célula que vai para a parte luminosa. */
+  const grelha = (N, zs, re, rd, { fundo = true, topo = true, marca = null } = {}) => {
+    const ang = Array.from({ length: N }, (_, i) => (2 * PI * i) / N - PI / 2);
+    const E = zs.map((z) => ang.map((t, i) => pt(t, re(i, z, t), z))), D = zs.map((z) => ang.map((t, i) => pt(t, rd(i, z, t), z))), u = zs.length - 1;
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      for (let k = 0; k < u; k++) { q(marca?.(i, k) ? luz : tri, E[k][i], E[k][j], E[k + 1][j], E[k + 1][i]); q(tri, D[k][j], D[k][i], D[k + 1][i], D[k + 1][j]); }
+      if (fundo) q(tri, D[0][i], D[0][j], E[0][j], E[0][i]);
+      if (topo) q(tri, D[u][j], D[u][i], E[u][i], E[u][j]);
+    }
+  };
+  let ri = r0 - 0.7;
+
+  if (efeito === 'Facetado') {
+    // anéis alternados de triângulos planos; o meio de uma face fica por cima de cada braço da aranha
+    const n = [8, 12, 20][fino], nz = Math.max(3, Math.round(hA / ((2 * PI * r0) / n))), esp = 1.3 / Math.cos(PI / n);
+    const anel = (k, e) => Array.from({ length: n }, (_, i) => pt((2 * PI * (i + (k % 2 ? 0 : 0.5))) / n, perfil((hA * k) / nz) - e, (hA * k) / nz));
+    const E = [], D = [];
+    for (let k = 0; k <= nz; k++) { E.push(anel(k, 0)); D.push(anel(k, esp)); }
+    const t3 = (A, B, F) => tri.push(...A, ...B, ...F);
+    for (let k = 0; k < nz; k++) for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, h = (i + n - 1) % n;
+      for (const [G, inv] of [[E, false], [D, true]]) {
+        const f = inv ? (a, b, c) => t3(b, a, c) : t3;
+        if (k % 2 === 0) { f(G[k][i], G[k][j], G[k + 1][j]); f(G[k][i], G[k + 1][j], G[k + 1][i]); } else { f(G[k][i], G[k][j], G[k + 1][i]); f(G[k][i], G[k + 1][i], G[k + 1][h]); }
+      }
+    }
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; q(tri, D[0][i], D[0][j], E[0][j], E[0][i]); q(tri, D[nz][j], D[nz][i], E[nz][i], E[nz][j]); }
+    ri = r0 * Math.cos(PI / n) - 0.7;
+  } else if (RECORTES[efeito]) {
+    // ladrilhos com um recorte no meio, em filas desencontradas
+    const { rho, bicos } = RECORTES[efeito], M = final ? 12 : 8, ES = 1.6, z0 = 9, z1 = hA - 7;
+    const nT = [14, 20, 28][fino], nR = Math.max(2, Math.round((z1 - z0) / ((2 * PI * (r0 + perfil(hA)) / 2) / nT))), N = nT * M;
+    const ang = (i) => (2 * PI * (((i % N) + N) % N)) / N - PI / 2, zf = (k) => z0 + ((z1 - z0) * k) / (nR * M);
+    const aro = (a, b) => [...passos(a, b, 2.5), b], re = (i, z) => perfil(z), rd = (i, z) => perfil(z) - ES;
+    grelha(N, aro(0, z0), re, rd, { topo: false });
+    grelha(N, aro(z1, hA), re, rd, { fundo: false });
+    const lado = [];
+    for (let k = 0; k < M; k++) lado.push([k, 0]); for (let k = 0; k < M; k++) lado.push([M, k]);
+    for (let k = 0; k < M; k++) lado.push([M - k, M]); for (let k = 0; k < M; k++) lado.push([0, M - k]);
+    const tam = 0.62 + 0.14 * (forca - 1) / 0.4, nP = lado.length;
+    for (let r = 0; r < nR; r++) {
+      const zc = (zf(r * M) + zf((r + 1) * M)) / 2, Rc = perfil(zc), hx = (PI * Rc) / nT, hy = (zf((r + 1) * M) - zf(r * M)) / 2, R0 = Math.min(hx, hy) * tam;
+      const fs = lado.map(([a, b]) => Math.atan2((b / M - 0.5) * hy, (a / M - 0.5) * hx));
+      for (const b of bicos) { let m = 0, d = 9; fs.forEach((f, i) => { const e = Math.abs(Math.atan2(Math.sin(f - b), Math.cos(f - b))); if (e < d) { d = e; m = i; } }); fs[m] = b; }
+      const furo = fs.map((f) => { const d = rho(f) * R0; return [d * Math.cos(f), d * Math.sin(f)]; });
+      for (let c = 0; c < nT; c++) {
+        const i0 = c * M + (r % 2) * (M / 2), tc = ((2 * PI) / N) * (i0 + M / 2) - PI / 2;
+        const borda = (e) => lado.map(([a, b]) => { const z = zf(r * M + b); return pt(ang(i0 + a), perfil(z) - e, z); });
+        const dentro = (e) => furo.map(([x, y]) => pt(tc + x / Rc, perfil(zc + y) - e, zc + y));
+        const bE = borda(0), bD = borda(ES), fE = dentro(0), fD = dentro(ES);
+        for (let a = 0; a < nP; a++) { const b = (a + 1) % nP; q(tri, bE[a], bE[b], fE[b], fE[a]); q(tri, bD[b], bD[a], fD[a], fD[b]); q(tri, fE[a], fE[b], fD[b], fD[a]); }
+      }
+    }
+  } else if (efeito === 'Nome luminoso') {
+    // letras mais finas do que a parede (a luz passa mais): à frente e atrás, a meia altura
+    const ES = 2.2, FINO = 0.8, zc = hA * 0.5, Rc = perfil(zc), cel = final ? 0.45 : 0.9;
+    const reg = textoEm(nome, num(p.tamanho_nome_abajur, 34, 14, 60), 0.24 * 2 * PI * Rc, hA * 0.55, glifo, final), b = bb(reg);
+    const N = 4 * Math.ceil((2 * PI * r0) / cel / 4), dx = (2 * PI * Rc) / N, y0 = zc + b.y0 - 1, y1 = zc + b.y1 + 1;
+    const zs = [...[0, LISO_BASE], ...passos(LISO_BASE, y0, 4).slice(1), ...passos(y0, y1, cel), ...passos(y1, hA, 4), hA];
+    // fração de cada coluna dentro da letra, por linha (suaviza o contorno)
+    const cob = zs.map((z) => {
+      const l = new Float32Array(N);
+      if (z < y0 - 1e-6 || z > y1 + 1e-6) return l;
+      for (const d of [-0.33, 0, 0.33]) for (const [a, c] of intervalos(reg, z - zc + d * cel)) for (const volta of [0, N / 2]) {
+        for (let i = Math.floor(a / dx) - 1; i <= Math.ceil(c / dx) + 1; i++) { const f = Math.min(c, (i + 0.5) * dx) - Math.max(a, (i - 0.5) * dx); if (f > 0) l[(((i + volta) % N) + N) % N] += f / dx / 3; }
+      }
+      return l;
+    });
+    const linha = new Map(zs.map((z, k) => [z, cob[k]]));
+    grelha(N, zs, (i, z) => perfil(z) - (ES - FINO) * Math.min(1, linha.get(z)[i]), (i, z) => perfil(z) - ES, { marca: (i, k) => { const j = (i + 1) % N; return cob[k][i] + cob[k][j] + cob[k + 1][i] + cob[k + 1][j] > 2; } });
+  } else {
+    const dzA = final ? 1.5 : 3, ES = 1.2;
+    let N = 192, zs = [...passos(0, LISO_BASE, 2), ...passos(LISO_BASE, hA, dzA), hA], onda = null, grossa = false;
+    if (efeito === 'Plissado') { const n = [32, 48, 64][fino], a = 2.2 * forca; N = n * 8; onda = (t) => [a * Math.cos(n * t), -a * n * Math.sin(n * t)]; }
+    if (efeito === 'Torcido') { const n = [8, 12, 18][fino], a = [4.4, 3.8, 2.7][fino] * forca, k = ([0.9, 0.75, 0.6][fino]) / hA; N = n * (final ? 32 : 20); onda = (t, z) => { const u = n * (t - k * z); return [a * Math.cos(u), -a * n * Math.sin(u)]; }; }
+    if (efeito === 'Ondas') { const v = Math.round(hA / [32, 22, 14][fino]), l = hA / v, a = 0.072 * l * forca; zs = [...passos(0, LISO_BASE, 2), ...passos(LISO_BASE, hA, l / (final ? 20 : 12)), hA]; onda = (t, z) => [a * Math.sin((2 * PI * z) / l), 0]; }
+    if (efeito === 'Acolchoado') {
+      const n = [10, 14, 20][fino], v = Math.max(3, Math.round(hA / ((2 * PI * r0) / n))), a = [4, 3, 1.7][fino] * forca;
+      N = n * (final ? 32 : 16); zs = [...passos(0, LISO_BASE, 2), ...passos(LISO_BASE, hA, hA / v / (final ? 32 : 16)), hA]; grossa = true;
+      onda = (t, z) => { const A = (n * t) / 2, B = (PI * v * z) / hA; return [a * Math.sqrt(Math.abs(Math.sin(A + B) * Math.sin(A - B))), 0]; };
+    }
+    const re = (i, z, t) => perfil(z) + (onda ? onda(t, z)[0] * sobe(z) : 0);
+    // a parede mantém a espessura também nas encostas das pregas
+    const rd = (i, z, t) => { if (grossa || !onda) return perfil(z) - ES; const d = (onda(t, z)[1] * sobe(z)) / perfil(z); return re(i, z, t) - ES * Math.sqrt(1 + d * d); };
+    grelha(N, zs, re, rd);
+  }
+  return { tri, luz, ri, hA, efeito, forma, nome };
+}
+
 /** Base (com saída do cabo), topo (casquilho E14, tubo M10) e abajur para uma coluna com `altura` mm. */
-function suporteCandeeiro(p, { s, R, altura, folga, dz }) {
+function suporteCandeeiro(p, { s, R, altura, folga, dz, glifo, final }) {
   const { af, canal, esp } = CANDEEIRO, { macho } = encaixe(af, canal, esp, folga), objetos = [];
   const Rb = Math.min(105, Math.max(s * 1.05, altura * 0.27)), hb = 26, corB = hex(p.cor_base, '#1E3A8A');
   const fB = [], RC = 18, z45 = 10, zs = [0, 3, 9]; for (let z = 10; z < 21.2; z += dz) zs.push(z); zs.push(21.2, 22); for (let z = 22; z < hb - 1e-6; z += dz) zs.push(z); zs.push(hb);
@@ -414,24 +552,17 @@ function suporteCandeeiro(p, { s, R, altura, folga, dz }) {
   }
   const zTopo = zBase + altura;
   objetos.push({ id: 'topo', partes: [{ id: 'base', nome: 'Topo (casquilho)', cor: corB, fatias: fT }], montado: { p: [0, 0, zTopo + hT], r: [PI, 0, 0] } });
-  let alt = zTopo + hT;
+  let alt = zTopo + hT, abajur = null;
   if (!/^sem/i.test(String(p.abajur ?? ''))) {
-    const rb = Math.max(62, s * 1.25), rt = rb * 0.68, hA = Math.max(150, s * 2.6), n = 48, seg = n * 8, amp = 2.2, esA = 1.2, tri = [];
-    const raio = (i, r) => r + amp * Math.cos((2 * PI * n * i) / seg);
-    const v = (i, r, z) => { const t = (2 * PI * i) / seg; return [r * Math.cos(t), r * Math.sin(t), z]; };
-    const q = (A, B, D, F) => { tri.push(...A, ...B, ...D, ...A, ...D, ...F); };
-    for (let i = 0; i < seg; i++) {
-      const j = (i + 1) % seg, e = (k, r) => raio(k, r), d = (k, r) => raio(k, r) - esA;
-      q(v(i, e(i, rb), 0), v(j, e(j, rb), 0), v(j, e(j, rt), hA), v(i, e(i, rt), hA));
-      q(v(j, d(j, rb), 0), v(i, d(i, rb), 0), v(i, d(i, rt), hA), v(j, d(j, rt), hA));
-      q(v(i, d(i, rb), 0), v(j, d(j, rb), 0), v(j, e(j, rb), 0), v(i, e(i, rb), 0));
-      q(v(j, d(j, rt), hA), v(i, d(i, rt), hA), v(i, e(i, rt), hA), v(j, e(j, rt), hA));
-    }
-    const ri = rb - amp - 0.1, aranha = dif(uni([elipse(0, 0, 15, 15, 0, 64), ret(-ri, -5, ri, 5), ret(-5, -ri, 5, ri)]), [elipse(0, 0, 5.25, 5.25, 0, 40)]);
-    objetos.push({ id: 'abajur', partes: [{ id: 'abajur', nome: 'Abajur', cor: hex(p.cor_abajur, '#FFFFFF'), tri, fatias: [{ z0: 0, z1: 3, regiao: aranha }] }], montado: { p: [0, 0, alt], r: [0, 0, 0] } });
+    const { tri, luz, ri, hA, ...ab } = malhaAbajur(p, s, glifo, final), cor = hex(p.cor_abajur, '#FFFFFF');
+    const aranha = dif(uni([elipse(0, 0, 15, 15, 0, 64), ret(-ri, -5, ri, 5), ret(-5, -ri, 5, ri)]), [elipse(0, 0, 5.25, 5.25, 0, 40)]);
+    const partes = [{ id: 'abajur', nome: 'Abajur', cor, tri, fatias: [{ z0: 0, z1: 3, regiao: aranha }] }];
+    if (luz.length) partes.push({ id: 'abajur_luz', nome: 'Abajur', cor, tri: luz });   // mesma peça: só a pré-visualização a distingue
+    objetos.push({ id: 'abajur', partes, montado: { p: [0, 0, alt], r: [0, 0, 0] } });
+    abajur = ab;
     alt += hA;
   }
-  return { objetos, zBase, alt, Rb };
+  return { objetos, zBase, alt, Rb, abajur };
 }
 
 function contas(p, glifo, final) {
@@ -481,7 +612,7 @@ function contas(p, glifo, final) {
   const extra = [];
   let zBase = 0, alt = 0, info;
   if (cand) {
-    const sp = suporteCandeeiro(p, { s, R, altura: nL * H, folga, dz });
+    const sp = suporteCandeeiro(p, { s, R, altura: nL * H, folga, dz, glifo, final });
     extra.push(...sp.objetos); zBase = sp.zBase; alt = sp.alt;
     const { Rb } = sp;
     info = { texto: `${nL} ${nL === 1 ? 'conta' : 'contas'} · base Ø ${(2 * Rb).toFixed(0)} mm · altura ≈ ${alt.toFixed(0)} mm`, altura: alt };
@@ -619,10 +750,10 @@ function candeeiro(p, glifo, final) {
     if (tinta.length) partes.push({ id: 'desenho', nome: 'Letras e desenhos', chave: classica ? null : 'cor_detalhes', cor: classica ? classica[1] : cDet, fatias: tinta });
     poe(partes, H);
   });
-  const sp = suporteCandeeiro(p, { s, R, altura: z, folga, dz });
+  const sp = suporteCandeeiro(p, { s, R, altura: z, folga, dz, glifo, final });
   for (const o of objetos) o.montado = { p: [0, 0, sp.zBase + o.zRel], r: [0, 0, 0] };
   for (const o of letras) o.montado = { p: [0, o.y, sp.zBase + o.zRel], r: [PI / 2, 0, 0] };
-  return { objetos: [...objetos, ...letras, ...sp.objetos], info: { texto: `${n} peças · base Ø ${(2 * sp.Rb).toFixed(0)} mm · altura ≈ ${sp.alt.toFixed(0)} mm`, altura: sp.alt, pecas: nomes } };
+  return { objetos: [...objetos, ...letras, ...sp.objetos], info: { texto: `${n} peças · base Ø ${(2 * sp.Rb).toFixed(0)} mm · altura ≈ ${sp.alt.toFixed(0)} mm`, altura: sp.alt, pecas: nomes, abajur: sp.abajur } };
 }
 
 // ═══════════════════════════ ENTRADA ═══════════════════════════
@@ -686,6 +817,11 @@ export function guiaBordadoContas(gerador, p, r) {
   } else if (gerador === GERADOR_CANDEEIRO) {
     L.push('Candeeiro modular', '', `  ${r.info.texto}`, '', 'De baixo para cima:', ...r.info.pecas.map((n, i) => `  ${i + 1}. ${n}`), '',
       'Impressão: sem suportes, cada peça na posição em que vem (o hexágono saliente para cima).');
+    if (r.info.abajur) {
+      const { efeito, forma, nome } = r.info.abajur;
+      L.push(`Abajur: ${forma.toLowerCase()}, ${efeito === 'Nome luminoso' ? `com o nome «${nome}» a brilhar` : efeito.toLowerCase()}. Imprime com a aranha (os quatro braços) na mesa, num PETG branco ou translúcido.`);
+      if (efeito === 'Nome luminoso') L.push('  As letras têm 0,8 mm e o resto da parede 2,2 mm: imprime com 100 % de enchimento, para se notar bem a diferença com a luz acesa.');
+    }
     if (r.semAms) L.push('  As linhas e os gomos das bolas vêm gravados: pinta-os com um marcador acrílico.', '  As letras vêm à parte: imprime-as noutra cor e cola-as nas covas.');
     L.push('Montagem: as peças encaixam pelo hexágono e podem trocar de ordem. Uma gota de cola em cada encaixe deixa o conjunto firme.',
       '  Servem também as contas com letras do pp3d.pt feitas para candeeiro, com a mesma folga.');
