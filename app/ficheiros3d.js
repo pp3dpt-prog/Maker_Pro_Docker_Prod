@@ -8,7 +8,7 @@
  * o filamento sugerido em Metadata/model_settings.config.
  */
 import archiver from 'archiver';
-import { PassThrough } from 'stream';
+import { PassThrough, Readable } from 'stream';
 
 import { marcaCtx, marcarPartes } from '../lib/marca.js';
 
@@ -54,19 +54,45 @@ export function lerStl(buf) {
   return tri;
 }
 
-/** Triângulos soltos → vértices únicos + índices (3MF exige malha indexada). */
+/**
+ * Triângulos soltos → vértices únicos + índices (3MF exige malha indexada). Coordenadas em
+ * décimas de milésimo (inteiros) e tabela de dispersão em arrays tipados: um Map com chaves de
+ * texto gastava centenas de MB nas peças grandes e deitava o servidor abaixo.
+ */
 function indexar(tri) {
-  const mapa = new Map();
-  const vertices = [];
-  const indices = [];
-  for (let i = 0; i < tri.length; i += 3) {
-    const x = +tri[i].toFixed(4), y = +tri[i + 1].toFixed(4), z = +tri[i + 2].toFixed(4);
-    const k = `${x},${y},${z}`;
-    let id = mapa.get(k);
-    if (id === undefined) { id = vertices.length / 3; vertices.push(x, y, z); mapa.set(k, id); }
-    indices.push(id);
+  const n = tri.length / 3;
+  let cap = 1024;
+  while (cap < n * 2) cap *= 2;
+  const tabela = new Int32Array(cap), vertices = new Int32Array(n * 3), indices = new Int32Array(n);
+  let nv = 0;
+  for (let i = 0; i < n; i++) {
+    const x = Math.round(tri[i * 3] * 1e4), y = Math.round(tri[i * 3 + 1] * 1e4), z = Math.round(tri[i * 3 + 2] * 1e4);
+    let h = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791);
+    h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = (h ^ (h >>> 13)) & (cap - 1);
+    let id;
+    while ((id = tabela[h] - 1) >= 0 && (vertices[id * 3] !== x || vertices[id * 3 + 1] !== y || vertices[id * 3 + 2] !== z)) h = (h + 1) & (cap - 1);
+    if (id < 0) { id = nv++; vertices[id * 3] = x; vertices[id * 3 + 1] = y; vertices[id * 3 + 2] = z; tabela[h] = id + 1; }
+    indices[i] = id;
   }
-  return { vertices, indices };
+  return { vertices: vertices.subarray(0, nv * 3), indices };
+}
+
+/** XML de uma malha, aos bocados (nunca fica todo em memória). */
+function* xmlMalha(tri) {
+  const { vertices, indices } = indexar(tri);
+  let s = '<mesh><vertices>';
+  for (let k = 0; k < vertices.length; k += 3) {
+    s += `<vertex x="${vertices[k] / 1e4}" y="${vertices[k + 1] / 1e4}" z="${vertices[k + 2] / 1e4}"/>`;
+    if (s.length > 60000) { yield s; s = ''; }
+  }
+  s += '</vertices><triangles>';
+  for (let k = 0; k < indices.length; k += 3) {
+    const a = indices[k], b = indices[k + 1], c = indices[k + 2];
+    if (a === b || b === c || a === c) continue; // triângulo degenerado após arredondar
+    s += `<triangle v1="${a}" v2="${b}" v3="${c}"/>`;
+    if (s.length > 60000) { yield s; s = ''; }
+  }
+  yield s + '</triangles></mesh>';
 }
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -83,33 +109,29 @@ export async function tresMf(partes, nomeObjeto = 'porta-chaves') {
     (r.ok ? ctx.info : ctx.avisos).push(r.ok ? r.info : r.aviso);
     partes = r.partes;
   }
-  const malhas = [];
-  partes.forEach((p, i) => {
-    const { vertices, indices } = indexar(p.tri);
-    let v = '', t = '';
-    for (let k = 0; k < vertices.length; k += 3) v += `<vertex x="${vertices[k]}" y="${vertices[k + 1]}" z="${vertices[k + 2]}"/>`;
-    for (let k = 0; k < indices.length; k += 3) {
-      const a = indices[k], b = indices[k + 1], c = indices[k + 2];
-      if (a === b || b === c || a === c) continue; // triângulo degenerado após arredondar
-      t += `<triangle v1="${a}" v2="${b}" v3="${c}"/>`;
-    }
-    malhas.push(`<object id="${i + 2}" name="${esc(p.nome)}" type="model" pid="1" pindex="${i}"><mesh><vertices>${v}</vertices><triangles>${t}</triangles></mesh></object>`);
-  });
   const idObjeto = partes.length + 2;
   const componentes = partes.map((_, i) => `<component objectid="${i + 2}"/>`).join('');
   const materiais = partes.map(p => `<base name="${esc(p.nome)}" displaycolor="${p.cor.toUpperCase()}FF"/>`).join('');
 
-  const modelo = `<?xml version="1.0" encoding="UTF-8"?>
+  function* modelo() {
+    yield `<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="pt-PT" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
 <metadata name="Title">${esc(nomeObjeto)}</metadata>
 <metadata name="Application">pp3d.pt</metadata>
 <resources>
 <basematerials id="1">${materiais}</basematerials>
-${malhas.join('\n')}
+`;
+    for (let i = 0; i < partes.length; i++) {
+      yield `${i ? '\n' : ''}<object id="${i + 2}" name="${esc(partes[i].nome)}" type="model" pid="1" pindex="${i}">`;
+      yield* xmlMalha(partes[i].tri);
+      yield '</object>';
+    }
+    yield `
 <object id="${idObjeto}" name="${esc(nomeObjeto)}" type="model"><components>${componentes}</components></object>
 </resources>
 <build><item objectid="${idObjeto}" transform="1 0 0 0 1 0 0 0 1 128 128 0"/></build>
 </model>`;
+  }
 
   // Bambu Studio / OrcaSlicer: nome e filamento sugerido de cada parte (1 = base, 2.. = cores).
   const config = `<?xml version="1.0" encoding="UTF-8"?>
@@ -135,7 +157,7 @@ ${partes.map((p, i) => `    <part id="${i + 2}" subtype="normal_part">
 <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
 </Relationships>`;
 
-  const arc = archiver('zip', { zlib: { level: 9 } });
+  const arc = archiver('zip', { zlib: { level: 5 } });
   const saida = new PassThrough();
   const pedacos = [];
   saida.on('data', (d) => pedacos.push(d));
@@ -143,7 +165,7 @@ ${partes.map((p, i) => `    <part id="${i + 2}" subtype="normal_part">
   arc.pipe(saida);
   arc.append(tipos, { name: '[Content_Types].xml' });
   arc.append(rels, { name: '_rels/.rels' });
-  arc.append(modelo, { name: '3D/3dmodel.model' });
+  arc.append(Readable.from(modelo(), { objectMode: false }), { name: '3D/3dmodel.model' });
   arc.append(config, { name: 'Metadata/model_settings.config' });
   await arc.finalize();
   await fim;

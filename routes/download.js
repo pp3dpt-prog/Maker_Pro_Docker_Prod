@@ -511,7 +511,7 @@ export async function downloadStl(req, res) {
       // Ponto cruz e contas com letras (app/bordadoContas.js — o MESMO código da pré-visualização)
       const nomeBase = String(design.nome || design_id).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').toLowerCase() || 'pp3d';
-      for (const f of await ficheirosBordado(tipo, paramsNormalizados, { titulo: design.nome, nomeBase })) {
+      for await (const f of ficheirosBordado(tipo, paramsNormalizados, { titulo: design.nome, nomeBase })) {
         const p = `${base}_${f.name}`;
         await fsp.writeFile(p, f.buffer);
         files.push({ name: f.name, path: p });

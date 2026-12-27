@@ -51,16 +51,17 @@ D.append(("moldura_ponto_cruz","Moldura de Parede para Ponto Cruz","Casa & Decor
   largura_moldura=sl(6,"Largura da moldura (e tamanho das flores)",28,22,45),folga=folga,impressao=imp(),
   cor_moldura=cor(21,"Cor da moldura","#FFFFFF"),cor_flores=cor(22,"Cor das flores","#F472B6",cf),cor_folhas=cor(23,"Cor das folhas","#16A34A",cn),cor_miolos=cor(24,"Cor do centro das flores / bagas","#FACC15",cn),cor_grelha=cor(25,"Cor da grelha","#FFFFFF"),
   info_pc=info("🖼️ Duas peças: a moldura e a grelha. "+BORDAR+"A grelha entra por trás e fica presa em quatro linguetas. Atrás, em cima, há um furo de fechadura para um prego ou parafuso. Imprime sem suportes, com as flores para cima. O tamanho final aparece por baixo da pré-visualização: confirma se cabe na tua impressora."))))
+ACERTO=lambda v=None: sl(13.5,"Acerto da frente, em graus (+ se a peça parar antes de ficar de frente, − se passar)",0,-45,45,1,unit=None,vis=v)
 US=["Nome na horizontal","Nome na vertical","Candeeiro (casquilho E14)"]
 ca=dict(usar=dict(eq=US[2])); cb=dict(usar=dict(ne=US[0])); cab=dict(usar=dict(eq=US[2]),abajur=dict(eq="Com abajur"))
 D.append(("contas_letras","Contas com Letras — Nomes e Candeeiro","Casa & Decoração","contas-letras",
  "Contas grandes com uma letra cada, que encaixam umas nas outras para fazer nomes: deitados, em pé ou num candeeiro com base e abajur para casquilho E14 e lâmpada LED.",
  ["nome","letras","contas","candeeiro","quarto","decoração","personalizado"],
  dict(peca_pp3d=hid("contas-letras"),usar=sel(1,"Para que são as contas",US[0],US),nome=txt(2,"Nome (até 12 letras, 8 no candeeiro; * faz um coração)","MARIA",12),fonte=sel(3,"Tipo de letra","Baloo 2",F),
-  tamanho=sl(4,"Tamanho de cada conta (no candeeiro, mínimo 46 mm)",50,26,80),abajur=sel(5,"Abajur","Com abajur",["Com abajur","Sem abajur"],ca),folga=sl(13,"Folga dos encaixes (aumenta se ficarem apertados)",0.25,0.1,0.5,0.05),
+  tamanho=sl(4,"Tamanho de cada conta (no candeeiro, mínimo 46 mm)",50,26,80),abajur=sel(5,"Abajur","Com abajur",["Com abajur","Sem abajur"],ca),folga=sl(13,"Folga dos encaixes (aumenta se ficarem apertados)",0.25,0.1,0.5,0.05),acerto_frente=ACERTO(ca),
   impressao=imp(["AMS (letras embutidas)","Sem AMS (letras à parte, para colar)"]),
   cor_contas=cor(21,"Cor das contas","#FFFFFF"),cor_letras=cor(22,"Cor das letras","#111111"),cor_base=cor(23,"Cor da base","#1E3A8A",cb),cor_abajur=cor(24,"Cor do abajur","#FFFFFF",cab),
-  info_contas=info("🔤 Uma conta por letra, com encaixe hexagonal para ficarem todas viradas para a frente. Imprimem sem suportes. Candeeiro: usa só um casquilho E14 com marcação CE e lâmpada LED até 6 W, nunca incandescente; imprime o topo e o abajur em PETG. A ligação a 230 V deve ser feita por quem saiba, e as instruções vão com o ficheiro."))))
+  info_contas=info("🔤 Uma conta por letra, que ficam todas viradas para a frente: nos nomes encaixam, no candeeiro enroscam. Imprimem sem suportes. Candeeiro: usa só um casquilho E14 com marcação CE e lâmpada LED até 6 W, nunca incandescente; imprime o topo e o abajur em PETG. A ligação a 230 V deve ser feita por quem saiba, e as instruções vão com o ficheiro."))))
 PC=["Esfera","Cubo","Disco","Gomos","Torcido","Bola de futebol","Bola de basquetebol","Bola de ténis","Conta com letra"]
 PO=["Cubo","Bola de futebol","Bola de basquetebol","Bola de ténis","Gomos","Esfera"]
 PH=["#1E3A8A","#FFFFFF","#F97316","#FACC15","#16A34A","#FFFFFF"]
@@ -76,15 +77,15 @@ ABJ=dict(efeito_abajur=sel(11.1,"Efeito do abajur","Plissado",EF,ab()),
   forma_abajur=sel(11.6,"Forma do abajur","Cónico",["Cónico","Direito","Redondo","Sino"],ab()),altura_abajur=sl(11.7,"Altura do abajur",150,110,200,5,vis=ab()))
 ABJ["nome_abajur"]["ui"]["visible_when"]=ab("Nome luminoso")
 CM=("candeeiro_modular","Candeeiro Modular de Peças Empilhadas","Casa & Decoração","candeeiro-modular",
- "Candeeiro de mesa feito de peças que se empilham e trocam: esferas, cubos, discos, bolas de futebol, basquetebol e ténis, e contas com letras. De 3 a 6 peças, com base e abajur personalizável (dez efeitos, até com o nome a brilhar), para casquilho E14 e lâmpada LED.",
+ "Candeeiro de mesa feito de peças que se enroscam umas nas outras e se trocam: esferas, cubos, discos, bolas de futebol, basquetebol e ténis, e contas com letras. De 3 a 6 peças, com base e abajur personalizável (dez efeitos, até com o nome a brilhar), para casquilho E14 e lâmpada LED.",
  ["candeeiro","modular","desporto","futebol","basquetebol","ténis","letras","quarto","decoração","personalizado"],
  dict(peca_pp3d=hid("candeeiro-modular"),num_pecas=sl(1,"Número de peças",4,3,6,unit=None),**pecas,
   letras=txt(8,"Letras ou números, de cima para baixo (um por cada \"Conta com letra\"; * faz um coração)","",6),fonte=sel(9,"Tipo de letra","Baloo 2",F),
-  tamanho=sl(10,"Tamanho das peças",50,46,60),abajur=sel(11,"Abajur","Com abajur",["Com abajur","Sem abajur"]),**ABJ,folga=sl(13,"Folga dos encaixes (aumenta se ficarem apertados)",0.25,0.1,0.5,0.05),
+  tamanho=sl(10,"Tamanho das peças",50,46,60),abajur=sel(11,"Abajur","Com abajur",["Com abajur","Sem abajur"]),**ABJ,folga=sl(13,"Folga das roscas (aumenta se ficarem presas)",0.25,0.1,0.5,0.05),acerto_frente=ACERTO(),
   impressao=imp(["AMS (desenhos e letras embutidos)","Sem AMS (desenhos gravados, letras para colar)"]),
   cores_bolas=sel(20.5,"Cores das bolas","Cores clássicas",["Cores clássicas","À minha escolha"]),**cores,
   cor_detalhes=cor(27,"Cor das letras (e das linhas das bolas, se escolheres as cores)","#111111"),cor_base=cor(28,"Cor da base","#1E3A8A"),cor_abajur=cor(29,"Cor do abajur","#FFFFFF",dict(abajur=dict(eq="Com abajur"))),
-  info_candeeiro=info("💡 Escolhe as peças de baixo para cima; encaixam todas umas nas outras e podes trocá-las depois, também pelas contas com letras feitas para candeeiro. Imprimem sem suportes. Usa só um casquilho E14 com marcação CE e lâmpada LED até 6 W, nunca incandescente; imprime o topo e o abajur em PETG e a base com 100 % de enchimento. A ligação a 230 V deve ser feita por quem saiba, e as instruções vão com o ficheiro.")))
+  info_candeeiro=info("💡 Escolhe as peças de baixo para cima; enroscam todas umas nas outras, param viradas para a frente e podes trocá-las depois, também pelas contas com letras feitas para candeeiro. Imprimem sem suportes. Usa só um casquilho E14 com marcação CE e lâmpada LED até 6 W, nunca incandescente; imprime o topo e o abajur em PETG e a base com 100 % de enchimento. A ligação a 230 V deve ser feita por quem saiba, e as instruções vão com o ficheiro.")))
 def gera(ficheiro,titulo,D):
   out=[titulo]
   for id,nome,fam,ger,desc,tags,par in D:

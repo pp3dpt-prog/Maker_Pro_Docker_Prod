@@ -374,8 +374,34 @@ function intervalos(reg, v) {
   return out;
 }
 
-const CANDEEIRO = { af: 19, canal: 7, esp: ESPIGA };                   // hexágono, furo do cabo (raio) e altura da espiga
-/** Encaixe hexagonal: macho por cima, fêmea por baixo. O MESMO nas contas e no candeeiro modular. */
+const CANDEEIRO = { canal: 7 };                                       // furo do cabo (raio)
+// Rosca das peças de candeeiro (direita): raio de fora, profundidade (flancos a 45°), passo entre filetes, entradas e altura
+const ROSCA = { ext: 12, prof: 1.3, passo: 3, entradas: 2, alt: 9 };
+/**
+ * Rosca macho por cima, fêmea por baixo; as peças apertam até as faces encostarem e param viradas para a
+ * frente. Para isso a fêmea está subida `folga`: o flanco que aperta fica sem folga e ela sobra toda do
+ * outro lado. `acerto_frente` (graus) corrige a diferença de cada impressora: + faz a peça rodar mais.
+ */
+function rosca(p, folga, dz) {
+  const { canal } = CANDEEIRO, { ext, prof, passo, entradas, alt } = ROSCA, N = 96, acerto = (num(p.acerto_frente, 0, -45, 45) * PI) / 180;
+  const raio = (t, z) => { const f = z / passo - (entradas * t) / (2 * PI); return ext - Math.min(prof, Math.max(0, Math.abs(f - Math.round(f)) * passo - 0.1)); };
+  const seccao = (r, sinal = 1) => [pol(Array.from({ length: N }, (_, i) => { const t = (2 * PI * i) / N, q = r(t); return [q * Math.cos(t), sinal * q * Math.sin(t)]; }))];
+  const furoCanal = [elipse(0, 0, canal, canal, 0, 40)];
+  /** Vazio da fêmea a `z` acima da face de encosto (sinal −1: peça que se imprime virada ao contrário). */
+  const vazio = (z, sinal = 1) => seccao((t) => Math.max(raio(t - acerto, z - folga) + folga, ext + folga + 0.4 - z), sinal);
+  const femea = (z) => {
+    if (z < alt + 0.4) return vazio(z);
+    const r = ext + folga - (z - alt - 0.4);                           // teto a 45°
+    return r > canal ? [elipse(0, 0, r, r, 0, 64)] : [];
+  };
+  const macho = (z0) => {
+    const f = [], n = Math.round(alt / Math.min(dz, 0.3));
+    for (let k = 0; k < n; k++) { const a = (alt * k) / n, b = (alt * (k + 1)) / n, m = (a + b) / 2; f.push({ z0: z0 + a, z1: z0 + b, regiao: dif(seccao((t) => Math.min(raio(t, m), ext - Math.max(0, m - alt + 1.6))), furoCanal) }); }
+    return f;
+  };
+  return { furoCanal, femea, macho, vazio };
+}
+/** Encaixe hexagonal dos nomes (sem candeeiro): macho por cima, fêmea por baixo. */
 function encaixe(af, canal, esp, folga) {
   const furoCanal = canal ? [elipse(0, 0, canal, canal, 0, 40)] : [];
   const femea = (z) => {                                               // encaixe por baixo, com o teto a 45°
@@ -522,12 +548,12 @@ function malhaAbajur(p, s, glifo, final) {
     const rd = (i, z, t) => { if (grossa || !onda) return perfil(z) - ES; const d = (onda(t, z)[1] * sobe(z)) / perfil(z); return re(i, z, t) - ES * Math.sqrt(1 + d * d); };
     grelha(N, zs, re, rd);
   }
-  return { tri, luz, ri, hA, efeito, forma, nome };
+  return { tri: Float32Array.from(tri), luz: Float32Array.from(luz), ri, hA, efeito, forma, nome };
 }
 
 /** Base (com saída do cabo), topo (casquilho E14, tubo M10) e abajur para uma coluna com `altura` mm. */
 function suporteCandeeiro(p, { s, R, altura, folga, dz, glifo, final }) {
-  const { af, canal, esp } = CANDEEIRO, { macho } = encaixe(af, canal, esp, folga), objetos = [];
+  const { canal } = CANDEEIRO, { macho, vazio } = rosca(p, folga, dz), objetos = [];
   const Rb = Math.min(105, Math.max(s * 1.05, altura * 0.27)), hb = 26, corB = hex(p.cor_base, '#1E3A8A');
   const fB = [], RC = 18, z45 = 10, zs = [0, 3, 9]; for (let z = 10; z < 21.2; z += dz) zs.push(z); zs.push(21.2, 22); for (let z = 22; z < hb - 1e-6; z += dz) zs.push(z); zs.push(hb);
   const zz = [...new Set(zs.map((z) => Math.round(z * 1000) / 1000))].sort((x, y) => x - y);
@@ -543,11 +569,11 @@ function suporteCandeeiro(p, { s, R, altura, folga, dz, glifo, final }) {
   objetos.push({ id: 'base', partes: [{ id: 'base', nome: 'Base', cor: corB, fatias: fB }], montado: { p: [0, 0, 0], r: [0, 0, 0] } });
   const zBase = hb;
   // topo (imprime-se virado: a placa do casquilho na mesa)
-  const rT = Math.sqrt(R * R - (FZ * R) ** 2), hT = 4 + 6 + esp + 0.4, fT = [], zt = [0]; for (let z = dz; z < hT - 1e-6; z += dz) zt.push(z); zt.push(hT);
+  const rT = Math.sqrt(R * R - (FZ * R) ** 2), hT = 4 + 6 + ROSCA.alt + 0.4, fT = [], zt = [0]; for (let z = dz; z < hT - 1e-6; z += dz) zt.push(z); zt.push(hT);
   const zq = [...new Set([...zt, 4, 10].map((z) => Math.round(z * 1000) / 1000))].sort((x, y) => x - y);
   for (let k = 0; k + 1 < zq.length; k++) {
     const z0 = zq[k], z1 = zq[k + 1], zm = (z0 + z1) / 2, re = Math.max(15, rT - 4) + (Math.max(rT, 16) - Math.max(15, rT - 4)) * Math.min(1, zm / 5);
-    const dentro = zm < 4 ? [elipse(0, 0, 5.25, 5.25, 0, 40)] : zm < 10 ? [elipse(0, 0, 10.5, 10.5, 0, 48)] : [hexag(af, folga), elipse(0, 0, 9, 9, 0, 40)];
+    const dentro = zm < 4 ? [elipse(0, 0, 5.25, 5.25, 0, 40)] : zm < 10 ? [elipse(0, 0, 10.5, 10.5, 0, 48)] : vazio(hT - zm, -1);
     fT.push({ z0, z1, regiao: dif([elipse(0, 0, re, re, 0, 96)], uni(dentro)) });
   }
   const zTopo = zBase + altura;
@@ -569,7 +595,7 @@ function contas(p, glifo, final) {
   const uso = String(p.usar ?? 'Candeeiro (casquilho E14)'), cand = uso.startsWith('Candeeiro'), horiz = uso.includes('horizontal');
   const s = num(p.tamanho, 50, cand ? 46 : 26, 80), R = s / 2 / FC, a = s / 2, H = 2 * FZ * R, dz = final ? 0.2 : 0.5;
   const folga = num(p.folga, 0.25, 0.1, 0.5), sa = semAmsBC(p);
-  const canal = cand ? CANDEEIRO.canal : 0, af = cand ? CANDEEIRO.af : Math.max(8, s * 0.34), esp = cand ? ESPIGA : Math.min(ESPIGA, s * 0.12);
+  const canal = cand ? CANDEEIRO.canal : 0;
   const letras = [...String(p.nome ?? 'MIA').toLocaleUpperCase('pt-PT')].filter((c) => c.trim()).slice(0, cand ? 8 : 12);
   if (!letras.length) letras.push('*');
   // letras: todas à mesma escala, dentro do círculo da face plana
@@ -584,7 +610,7 @@ function contas(p, glifo, final) {
   const cCorpo = hex(p.cor_contas, '#FFFFFF'), cLetra = hex(p.cor_letras, '#111111');
 
   const secao = (z) => { const r = Math.sqrt(Math.max(0, R * R - z * z)); return r <= a ? [elipse(0, 0, r, r, 0, 56)] : inter([elipse(0, 0, r, r, 0, 72)], [ret(-a, -a, a, a)]); };
-  const { furoCanal, femea, macho } = encaixe(af, canal, esp, folga);
+  const { furoCanal, femea, macho } = cand ? rosca(p, folga, dz) : encaixe(Math.max(8, s * 0.34), 0, Math.min(ESPIGA, s * 0.12), folga);
 
   const nL = letras.length, objs = [];
   letras.forEach((c, i) => {
@@ -711,7 +737,7 @@ function formaPeca(tipo, R) {
 
 function candeeiro(p, glifo, final) {
   const s = num(p.tamanho, 50, 46, 60), R = s / 2 / FC, folga = num(p.folga, 0.25, 0.1, 0.5), dz = final ? 0.2 : 0.6, sa = semAmsBC(p);
-  const { af, canal, esp } = CANDEEIRO, { furoCanal, femea, macho } = encaixe(af, canal, esp, folga);
+  const { furoCanal, femea, macho } = rosca(p, folga, dz);
   const n = Math.round(num(p.num_pecas, 4, 3, MAX_PECAS)), classicas = !/escolha/i.test(String(p.cores_bolas ?? ''));
   const tipos = Array.from({ length: n }, (_, i) => (PECAS_CANDEEIRO.includes(p[`peca_${i + 1}`]) ? p[`peca_${i + 1}`] : PECAS_OMISSAO[i]));
   const cDet = hex(p.cor_detalhes, '#111111');
@@ -767,11 +793,23 @@ export function gerarBordadoContas(gerador, params, glifo, { final = true, exemp
   return { ...r, semAms: semAmsBC(p) };
 }
 
+const mesmaRegiao = (a, b) => a === b || (a.length === b.length && a.every((p, i) => p.length === b[i].length && p.every((q, k) => q.X === b[i][k].X && q.Y === b[i][k].Y)));
 /** Triângulos de uma parte (sem posição). */
 export function trisParte(parte) {
-  const t = parte.fatias?.length ? fatiasParaTriangulos(parte.fatias.filter((f) => f.regiao.length)) : [];
-  if (parte.tri) for (let i = 0; i < parte.tri.length; i++) t.push(parte.tri[i]);
+  const t = [];
+  pedacosParte(parte, (b) => { for (let i = 0; i < b.length; i++) t.push(b[i]); });
   return t;
+}
+/** Triângulos de uma parte aos pedaços: `usa(bloco)` por cada fatia, para não os ter todos em memória. */
+export function pedacosParte(parte, usa) {
+  const juntas = [];                                                   // fatias seguidas iguais → uma só (menos triângulos)
+  for (const f of parte.fatias ?? []) {
+    if (!f.regiao.length) continue;
+    const u = juntas[juntas.length - 1];
+    if (u && Math.abs(u.z1 - f.z0) < 1e-9 && mesmaRegiao(u.regiao, f.regiao)) u.z1 = f.z1; else juntas.push({ ...f });
+  }
+  for (const f of juntas) usa(fatiasParaTriangulos([f]));
+  if (parte.tri) usa(parte.tri);
 }
 
 /** Para o prato: uma entrada por cor/peça [{ nome, cor, tri }]; filtro opcional por objeto. */
@@ -789,6 +827,8 @@ export function partesNaMesa(r, filtro = null) {
   return [...m.values()].filter((x) => x.tri.length);
 }
 
+const guiaRosca = (nome) => [`Montagem: as ${nome} enroscam umas nas outras (rosca direita, volta e meia) até as faces encostarem, e param viradas para a frente.`,
+  '  Imprime primeiro duas para experimentar. Se ficarem presas, aumenta a «Folga das roscas»; se pararem tortas, usa o «Acerto da frente».'];
 /** Avisos e ordem de montagem do candeeiro (230 V). */
 const guiaEletrica = (pecas, ultima) => ['',
     'CANDEEIRO — 230 V, LÊ ANTES DE MONTAR',
@@ -801,7 +841,7 @@ const guiaEletrica = (pecas, ultima) => ['',
     `  1. Passa o cabo pela saída de trás da base e sobe-o pelo centro da base, ${pecas} e do topo.`,
     '  2. Prende o cabo à barra da saída, por baixo da base, com uma braçadeira: um puxão no cabo não pode chegar ao casquilho.',
     '  3. Liga o casquilho; põe o abajur em cima do topo, passa o tubo M10 pelos dois furos e aperta a porca por dentro do topo.',
-    `  4. Encaixa o topo na ${ultima} e cola os encaixes. Os fios nunca podem ficar acessíveis.`,
+    `  4. Dá ao cabo volta e meia para a esquerda e enrosca o topo na ${ultima}: o cabo fica direito quando aperta. Os fios nunca podem ficar acessíveis.`,
     '  5. Imprime a base com 100 % de enchimento (ou dá-lhe peso) e confirma que o candeeiro não tomba com um toque no abajur.',
     '  6. Verifica que nada aquece ao fim de 1 hora ligado.',
     '', '  Para vender: um candeeiro a 230 V é um aparelho elétrico e precisa de marcação CE feita por quem o põe à venda.'];
@@ -812,19 +852,19 @@ export function guiaBordadoContas(gerador, p, r) {
   if (gerador === GERADOR_CONTAS) {
     L.push('Contas com letras', '', `  ${r.info.texto}`, '', 'Impressão: sem suportes, cada peça na posição em que vem.');
     if (r.semAms) L.push('  Imprime as letras à parte, noutra cor, e cola-as nas covas da frente das contas.');
-    L.push('Montagem: as contas encaixam umas nas outras pelo hexágono, com as letras para a frente.', '  Uma gota de cola em cada encaixe deixa o conjunto firme.');
+    if (String(p.usar ?? 'Candeeiro').startsWith('Candeeiro')) L.push(...guiaRosca('contas'));
+    else L.push('Montagem: as contas encaixam umas nas outras pelo hexágono, com as letras para a frente.', '  Uma gota de cola em cada encaixe deixa o conjunto firme.');
     if (String(p.usar ?? 'Candeeiro').startsWith('Candeeiro')) L.push(...guiaEletrica('das contas', 'última conta'));
   } else if (gerador === GERADOR_CANDEEIRO) {
     L.push('Candeeiro modular', '', `  ${r.info.texto}`, '', 'De baixo para cima:', ...r.info.pecas.map((n, i) => `  ${i + 1}. ${n}`), '',
-      'Impressão: sem suportes, cada peça na posição em que vem (o hexágono saliente para cima).');
+      'Impressão: sem suportes, cada peça na posição em que vem (a rosca saliente para cima).');
     if (r.info.abajur) {
       const { efeito, forma, nome } = r.info.abajur;
       L.push(`Abajur: ${forma.toLowerCase()}, ${efeito === 'Nome luminoso' ? `com o nome «${nome}» a brilhar` : efeito.toLowerCase()}. Imprime com a aranha (os quatro braços) na mesa, num PETG branco ou translúcido.`);
       if (efeito === 'Nome luminoso') L.push('  As letras têm 0,8 mm e o resto da parede 2,2 mm: imprime com 100 % de enchimento, para se notar bem a diferença com a luz acesa.');
     }
     if (r.semAms) L.push('  As linhas e os gomos das bolas vêm gravados: pinta-os com um marcador acrílico.', '  As letras vêm à parte: imprime-as noutra cor e cola-as nas covas.');
-    L.push('Montagem: as peças encaixam pelo hexágono e podem trocar de ordem. Uma gota de cola em cada encaixe deixa o conjunto firme.',
-      '  Servem também as contas com letras do pp3d.pt feitas para candeeiro, com a mesma folga.');
+    L.push(...guiaRosca('peças'), '  Podem trocar de ordem, e servem também as contas com letras do pp3d.pt feitas para candeeiro, com a mesma folga.');
     L.push(...guiaEletrica('das peças', 'última peça'));
   } else {
     const n = { etiqueta: 'Etiqueta para bordar', moldura: 'Moldura de parede para ponto cruz' }[p.produto] ?? 'Porta-chaves para ponto cruz';
