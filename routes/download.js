@@ -19,6 +19,8 @@ import { gerarTermoformagem, guiaTermoformagem, glifoDeOpentype, fonteTermo } fr
 import opentype from 'opentype.js';
 import { tipoDesign } from '../lib/tipoDesign.js';
 import { GERADORES_ILUMINARIA, gerarIluminaria, trisParaStl } from '../app/iluminarias.js';
+import { GERADORES_BORDADO } from '../app/bordadoContas.js';
+import { ficheirosBordado } from '../app/bordadoFicheiros.js';
 import { scadVars }           from '../lib/scad.js';
 import { aplicarAjusteTexto } from '../lib/textFit.js';
 import { aplicarLogo } from '../lib/logo.js';
@@ -505,7 +507,16 @@ export async function downloadStl(req, res) {
     const isLetras = tipo === 'letras-decorativas';
     const isCaixaLuz = tipo === 'letras-caixa-luz';
 
-    if (GERADORES_ILUMINARIA.includes(tipo)) {
+    if (GERADORES_BORDADO.includes(tipo)) {
+      // Ponto cruz e contas com letras (app/bordadoContas.js — o MESMO código da pré-visualização)
+      const nomeBase = String(design.nome || design_id).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').toLowerCase() || 'pp3d';
+      for (const f of await ficheirosBordado(tipo, paramsNormalizados, { titulo: design.nome, nomeBase })) {
+        const p = `${base}_${f.name}`;
+        await fsp.writeFile(p, f.buffer);
+        files.push({ name: f.name, path: p });
+      }
+    } else if (GERADORES_ILUMINARIA.includes(tipo)) {
       // Iluminárias: peça (JS) + base (OpenSCAD) + guia
       const { stl, scad, txt } = gerarIluminaria(tipo, paramsNormalizados, { final: true });
       const pecaPath = `${base}_iluminaria.stl`;

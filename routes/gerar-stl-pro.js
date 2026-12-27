@@ -9,6 +9,8 @@
 import { parteAtiva } from '../lib/partes.js';
 import { tipoDesign } from '../lib/tipoDesign.js';
 import { GERADORES_ILUMINARIA, gerarIluminaria } from '../app/iluminarias.js';
+import { GERADORES_BORDADO } from '../app/bordadoContas.js';
+import { stlBordado } from '../app/bordadoFicheiros.js';
 import fs   from 'fs';
 import fsp  from 'fs/promises';
 import path from 'path';
@@ -446,6 +448,17 @@ export async function gerarStlPro(req, res) {
       const modo = String(mode || 'preview').toLowerCase() === 'preview' ? 'preview' : 'final';
       const { stl } = gerarIluminaria(tipoDesign(design), params, { final: modo === 'final' });
       const hash = sha256(`${produtoId}|ilum-v1|${stableJson(params)}|${modo}`);
+      const storagePath = `${STL_FOLDER}/${user.id}/${modo}/${produtoId}_${hash}.stl`;
+      const url = await uploadFile(BUCKET, storagePath, stl, 'model/stl');
+      if (!url) return res.status(500).json({ error: 'Erro no upload do STL.' });
+      return res.json({ success: true, url, cached: false, mode: modo });
+    }
+
+    // ── Ponto cruz e contas com letras (gerador JS, sem template OpenSCAD) ──
+    if (GERADORES_BORDADO.includes(tipoDesign(design))) {
+      const modo = String(mode || 'preview').toLowerCase() === 'preview' ? 'preview' : 'final';
+      const stl = stlBordado(tipoDesign(design), params, { final: modo === 'final' });
+      const hash = sha256(`${produtoId}|bordado-v1|${stableJson(params)}|${modo}`);
       const storagePath = `${STL_FOLDER}/${user.id}/${modo}/${produtoId}_${hash}.stl`;
       const url = await uploadFile(BUCKET, storagePath, stl, 'model/stl');
       if (!url) return res.status(500).json({ error: 'Erro no upload do STL.' });

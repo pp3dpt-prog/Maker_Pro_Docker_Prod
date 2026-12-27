@@ -1,0 +1,74 @@
+# Gera scripts/insert_bordado_contas.sql: ponto cruz (porta-chaves, etiqueta, moldura) e contas com letras.
+# As paletas de cor são copiadas do ambientador_carro (a mesma lista de cores do site).
+import json, os
+R = os.path.dirname(os.path.abspath(__file__))
+F = ["Baloo 2","Lobster","Pacifico","Chewy","Luckiest Guy","Sigmar One","Anton","Oswald","Open Sans","Racing Sans One","Gloria Hallelujah","Amarante","Aladin","Press Start 2P"]
+def sl(o,l,d,a,b,step=1,unit="mm",vis=None):
+    u=dict(widget="slider",label=l,step=step)
+    if vis: u["visible_when"]=vis
+    r=dict(type="number",order=o,default=d,min=a,max=b,ui=u)
+    if unit: r["unit"]=unit
+    return r
+def sel(o,l,d,ops,vis=None):
+    u=dict(widget="select",label=l,options=ops)
+    if vis: u["visible_when"]=vis
+    return dict(order=o,default=d,ui=u)
+def cor(o,l,d,vis=None):
+    u=dict(widget="color",label=l)
+    if vis: u["visible_when"]=vis
+    return dict(order=o,default=d,ui=u)
+hid=lambda v: dict(order=0,default=v,ui=dict(widget="hidden"))
+txt=lambda o,l,d,m: dict(order=o,default=d,ui=dict(widget="text",label=l,maxLength=m))
+info=lambda t: dict(order=99,default=None,ui=dict(widget="info",text=t))
+AMS=["AMS (3MF multicor)","Sem AMS (troca de cor manual)"]
+imp=lambda ops=AMS: sel(20,"Impressora",ops[0],ops)
+pontos=lambda a,b,lo,hi: dict(pontos_largura=sl(3,"Pontos na largura",a,lo,hi,unit=None),pontos_altura=sl(4,"Pontos na altura",b,lo,hi,unit=None),ponto_mm=sl(5,"Tamanho de cada ponto (2,5 mm é fácil de bordar)",2.5,2,4,0.1))
+folga=sl(13,"Folga da grelha (aumenta se não entrar)",0.2,0.05,0.5,0.05)
+BORDAR="Cada cruz usa 4 furos, como no tecido Aida; borda-se com linha de bordar e agulha de ponta redonda. O bordado que aparece na pré-visualização é só um exemplo: não faz parte da peça. "
+D=[]
+D.append(("porta_chaves_ponto_cruz","Porta-chaves para Bordar em Ponto Cruz","Porta-chaves","ponto-cruz",
+ "Porta-chaves com uma grelha à parte para bordar em ponto cruz: borda-se, encaixa-se e está pronto a oferecer. Cinco formas, número de pontos à escolha e texto gravado atrás.",
+ ["ponto cruz","bordar","porta-chaves","oferta","artesanato"],
+ dict(peca_pp3d=hid("ponto-cruz"),produto=hid("portachaves"),forma=sel(1,"Forma","Flor",["Flor","Coração","Ondas","Gato","Redonda"]),**pontos(10,10,6,24),
+  texto=txt(7,"Texto gravado atrás (opcional)","",20),fonte=sel(8,"Tipo de letra","Baloo 2",F),tamanho_texto=sl(9,"Tamanho do texto (encolhe sozinho para caber)",7,3,14,0.5),folga=folga,impressao=imp(),
+  cor_moldura=cor(21,"Cor do porta-chaves","#F472B6"),cor_grelha=cor(22,"Cor da grelha","#FFFFFF"),
+  info_pc=info("🧵 Duas peças: o porta-chaves e a grelha. "+BORDAR+"Depois de bordada, a grelha entra pela frente e fica apertada; se ficar larga, uma gota de cola em cada canto. Imprime sem suportes."))))
+D.append(("etiqueta_ponto_cruz","Etiqueta de Presente para Bordar","Etiquetas","ponto-cruz",
+ "Etiqueta de presente com a grelha de ponto cruz já incluída: borda-se diretamente e prende-se com uma fita. Quatro formas, texto e rebordo a outra cor.",
+ ["ponto cruz","bordar","etiqueta","presente","oferta","artesanato"],
+ dict(peca_pp3d=hid("ponto-cruz"),produto=hid("etiqueta"),forma=sel(1,"Forma","Clássica",["Clássica","Arco","Ondas","Bilhete"]),**pontos(14,16,6,40),
+  espessura=sl(6,"Espessura",1.6,1,3,0.2),texto=txt(7,"Texto por baixo (opcional)","Para ti",20),fonte=sel(8,"Tipo de letra","Pacifico",F),tamanho_texto=sl(9,"Tamanho do texto (encolhe sozinho para caber)",7,3,14,0.5),
+  rebordo=dict(type="boolean",order=10,default=True,ui=dict(widget="checkbox",label="Rebordo em relevo")),impressao=imp(),
+  cor_moldura=cor(21,"Cor da etiqueta","#FFFFFF"),cor_relevo=cor(22,"Cor do texto e do rebordo","#DC2626"),
+  info_pc=info("🎁 Uma só peça. "+BORDAR+"Remata as linhas por trás. O furo de cima é para a fita. Imprime deitada, sem suportes."))))
+FL=["Flores","Rosas","Margaridas","Folhagem","Sem floreados"]
+cf=dict(floreado=dict(**{"in":FL[:3]})); cn=dict(floreado=dict(ne="Sem floreados"))
+D.append(("moldura_ponto_cruz","Moldura de Parede para Ponto Cruz","Casa & Decoração","ponto-cruz",
+ "Moldura de parede com flores e folhas em relevo 3D à volta de uma grelha para bordar em ponto cruz. A grelha entra por trás e a moldura já traz o furo para pendurar.",
+ ["ponto cruz","bordar","moldura","quadro","flores","parede","decoração"],
+ dict(peca_pp3d=hid("ponto-cruz"),produto=hid("moldura"),floreado=sel(1,"Floreado","Flores",FL),**pontos(30,30,14,60),
+  largura_moldura=sl(6,"Largura da moldura (e tamanho das flores)",28,22,45),folga=folga,impressao=imp(),
+  cor_moldura=cor(21,"Cor da moldura","#FFFFFF"),cor_flores=cor(22,"Cor das flores","#F472B6",cf),cor_folhas=cor(23,"Cor das folhas","#16A34A",cn),cor_miolos=cor(24,"Cor do centro das flores / bagas","#FACC15",cn),cor_grelha=cor(25,"Cor da grelha","#FFFFFF"),
+  info_pc=info("🖼️ Duas peças: a moldura e a grelha. "+BORDAR+"A grelha entra por trás e fica presa em quatro linguetas. Atrás, em cima, há um furo de fechadura para um prego ou parafuso. Imprime sem suportes, com as flores para cima. O tamanho final aparece por baixo da pré-visualização: confirma se cabe na tua impressora."))))
+US=["Nome na horizontal","Nome na vertical","Candeeiro (casquilho E14)"]
+ca=dict(usar=dict(eq=US[2])); cb=dict(usar=dict(ne=US[0])); cab=dict(usar=dict(eq=US[2]),abajur=dict(eq="Com abajur"))
+D.append(("contas_letras","Contas com Letras — Nomes e Candeeiro","Casa & Decoração","contas-letras",
+ "Contas grandes com uma letra cada, que encaixam umas nas outras para fazer nomes: deitados, em pé ou num candeeiro com base e abajur para casquilho E14 e lâmpada LED.",
+ ["nome","letras","contas","candeeiro","quarto","decoração","personalizado"],
+ dict(peca_pp3d=hid("contas-letras"),usar=sel(1,"Para que são as contas",US[0],US),nome=txt(2,"Nome (até 12 letras, 8 no candeeiro; * faz um coração)","MARIA",12),fonte=sel(3,"Tipo de letra","Baloo 2",F),
+  tamanho=sl(4,"Tamanho de cada conta (no candeeiro, mínimo 46 mm)",50,26,80),abajur=sel(5,"Abajur","Com abajur",["Com abajur","Sem abajur"],ca),folga=sl(13,"Folga dos encaixes (aumenta se ficarem apertados)",0.25,0.1,0.5,0.05),
+  impressao=imp(["AMS (letras embutidas)","Sem AMS (letras à parte, para colar)"]),
+  cor_contas=cor(21,"Cor das contas","#FFFFFF"),cor_letras=cor(22,"Cor das letras","#111111"),cor_base=cor(23,"Cor da base","#1E3A8A",cb),cor_abajur=cor(24,"Cor do abajur","#FFFFFF",cab),
+  info_contas=info("🔤 Uma conta por letra, com encaixe hexagonal para ficarem todas viradas para a frente. Imprimem sem suportes. Candeeiro: usa só um casquilho E14 com marcação CE e lâmpada LED até 6 W, nunca incandescente; imprime o topo e o abajur em PETG. A ligação a 230 V deve ser feita por quem saiba, e as instruções vão com o ficheiro."))))
+out=["-- Ponto cruz e contas com letras (gerado por scripts/bordado_contas_schema.py). Entram como rascunho."]
+for id,nome,fam,ger,desc,tags,par in D:
+    sch=dict(gerador=ger,version=1,parameters=par)
+    out.append(f"""insert into prod_designs (id, nome, descricao, tags, familia, estado, acesso_maker, generation_schema)
+values ('{id}', '{nome}', '{desc}', array[{','.join("'"+t+"'" for t in tags)}], '{fam}', 'rascunho', 'gratuito', $js${json.dumps(sch,ensure_ascii=False,separators=(',',':'))}$js$::jsonb)
+on conflict (id) do update set nome = excluded.nome, descricao = excluded.descricao, tags = excluded.tags, generation_schema = excluded.generation_schema;""")
+ids=','.join("'"+d[0]+"'" for d in D)
+out.append(f"""update prod_designs d set generation_schema = jsonb_set(d.generation_schema, '{{parameters}}',
+  (select jsonb_object_agg(k, case when v->'ui'->>'widget' = 'color' then jsonb_set(v, '{{ui,paleta}}', (select generation_schema->'parameters'->'cor_corpo'->'ui'->'paleta' from prod_designs where id = 'ambientador_carro')) else v end)
+   from jsonb_each(d.generation_schema->'parameters') as e(k, v)))
+where d.id in ({ids});""")
+open(f"{R}/insert_bordado_contas.sql","w",encoding="utf-8").write('\n'.join(out)+'\n')

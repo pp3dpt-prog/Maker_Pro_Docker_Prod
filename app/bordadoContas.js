@@ -1,0 +1,557 @@
+/**
+ * Ponto cruz (porta-chaves, etiquetas e molduras de parede) e contas com letras (nomes e
+ * candeeiros) — partilhado TAL E QUAL entre o backend (Maker_Pro_Docker_Prod/app/bordadoContas.js)
+ * e o browser (Maker_Pro_Frontend_Prod/lib/bordadoContas.js). Se mudares um, copia para o outro:
+ * é isto que garante que a pré-visualização é a peça descarregada.
+ *
+ * gerarBordadoContas(gerador, params, glifo, { final, exemplo }) →
+ *   { objetos: [{ id, partes: [{ id, nome, cor, fatias | tri }], mesa: [x, y], montado: { p, r } }], info, semAms }
+ * Cada objeto está na posição de impressão (z = 0 na mesa); `mesa` espalha-os no prato e `montado`
+ * (posição + rotação XYZ em radianos) é só para a pré-visualização. `glifo` vem de termoformagem.js.
+ * As formas arredondadas são feitas em degraus de 0,2 mm (a altura de camada).
+ */
+import ClipperLib from 'clipper-lib';
+import { fatiasParaTriangulos } from './vetorGeom.js';
+import { textoParaPaths } from './termoformagem.js';
+
+export const GERADOR_PONTO_CRUZ = 'ponto-cruz';
+export const GERADOR_CONTAS = 'contas-letras';
+export const GERADORES_BORDADO = [GERADOR_PONTO_CRUZ, GERADOR_CONTAS];
+/** Gerador a partir dos params (o schema tem um parâmetro escondido `peca_pp3d`). */
+export const geradorBordado = (p) => (GERADORES_BORDADO.includes(p?.peca_pp3d) ? p.peca_pp3d : null);
+
+// ── utilitários ──
+const C = ClipperLib, ESC = 1000, NZ = C.PolyFillType.pftNonZero, PI = Math.PI;
+const num = (v, d, a, b) => { const n = v === '' || v === null || v === undefined ? NaN : Number(v); return Math.max(a, Math.min(b, Number.isFinite(n) ? n : d)); };
+const hex = (v, d) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : d);
+const P = (x, y) => ({ X: Math.round(x * ESC), Y: Math.round(y * ESC) });
+const pol = (pts) => { const p = pts.map(([x, y]) => P(x, y)); return C.Clipper.Orientation(p) ? p : p.reverse(); };
+const ret = (x0, y0, x1, y1) => pol([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+const elipse = (cx, cy, a, b = a, rot = 0, n = 40) => pol(Array.from({ length: n }, (_, i) => { const t = (2 * PI * i) / n, x = a * Math.cos(t), y = b * Math.sin(t); return [cx + x * Math.cos(rot) - y * Math.sin(rot), cy + x * Math.sin(rot) + y * Math.cos(rot)]; }));
+function op(tipo, a, b = []) {
+  if (!a.length) return [];
+  const c = new C.Clipper(), s = [];
+  c.AddPaths(a, C.PolyType.ptSubject, true);
+  if (b.length) c.AddPaths(b, C.PolyType.ptClip, true);
+  c.Execute(tipo, s, NZ, NZ);
+  return s;
+}
+const uni = (a) => op(C.ClipType.ctUnion, a);
+const dif = (a, b) => (b.length ? op(C.ClipType.ctDifference, a, b) : a);
+const inter = (a, b) => (b.length ? op(C.ClipType.ctIntersection, a, b) : []);
+function off(paths, d, redondo = true) {
+  if (!paths.length || Math.abs(d) < 1e-6) return paths;
+  const o = new C.ClipperOffset(3, 0.02 * ESC), s = [];
+  o.AddPaths(paths, redondo ? C.JoinType.jtRound : C.JoinType.jtMiter, C.EndType.etClosedPolygon);
+  o.Execute(s, d * ESC);
+  return s;
+}
+/** Linha aberta com espessura. */
+function traco(pts, larg) {
+  const o = new C.ClipperOffset(2, 0.03 * ESC), s = [];
+  o.AddPath(pts.map(([x, y]) => P(x, y)), C.JoinType.jtRound, C.EndType.etOpenRound);
+  o.Execute(s, (larg / 2) * ESC);
+  return s;
+}
+const semBuracos = (r) => uni(r.filter((p) => C.Clipper.Orientation(p)));
+const mover = (r, dx, dy) => r.map((p) => p.map((q) => ({ X: q.X + Math.round(dx * ESC), Y: q.Y + Math.round(dy * ESC) })));
+const espelharX = (r) => r.map((p) => p.map((q) => ({ X: -q.X, Y: q.Y })).reverse());
+function bb(r) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of r) for (const q of p) { x0 = Math.min(x0, q.X); x1 = Math.max(x1, q.X); y0 = Math.min(y0, q.Y); y1 = Math.max(y1, q.Y); }
+  return { x0: x0 / ESC, y0: y0 / ESC, x1: x1 / ESC, y1: y1 / ESC };
+}
+const retR = (w, h, r) => off([ret(-w / 2 + r, -h / 2 + r, w / 2 - r, h / 2 - r)], r);
+/** y mais alto da região em x = 0. */
+function topoEm0(r) { const b = bb(inter(r, [ret(-0.3, -1e3, 0.3, 1e3)])); return b.y1; }
+/** Texto centrado (pela tinta) que cabe em larg × alt; tamanho máximo `tam`. */
+function textoEm(txt, tam, larg, alt, glifo, final) {
+  const t = String(txt ?? '').trim();
+  if (!t || !glifo) return [];
+  const r = textoParaPaths(t, 10, glifo, final);
+  if (!r.length) return [];
+  const b = bb(r), k = Math.min(tam / 10, larg / (b.x1 - b.x0), alt / (b.y1 - b.y0));
+  const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+  return r.map((p) => p.map((q) => ({ X: Math.round((q.X - cx * ESC) * k), Y: Math.round((q.Y - cy * ESC) * k) })));
+}
+export const semAmsBC = (p) => /^sem/i.test(String(p?.impressao ?? '').trim());
+
+/** Espalha os objetos no prato (filas de até 240 mm). */
+export function arrumar(objetos) {
+  let x = 0, y = 0, fila = 0;
+  for (const o of objetos) {
+    const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    const junta = (q) => { b.x0 = Math.min(b.x0, q.x0); b.y0 = Math.min(b.y0, q.y0); b.x1 = Math.max(b.x1, q.x1); b.y1 = Math.max(b.y1, q.y1); };
+    for (const pt of o.partes) {
+      for (const f of pt.fatias ?? []) if (f.regiao.length) junta(bb(f.regiao));
+      if (pt.tri) for (let i = 0; i < pt.tri.length; i += 3) junta({ x0: pt.tri[i], x1: pt.tri[i], y0: pt.tri[i + 1], y1: pt.tri[i + 1] });
+    }
+    const w = b.x1 - b.x0, h = b.y1 - b.y0;
+    if (x > 0 && x + w > 240) { x = 0; y += fila + 5; fila = 0; }
+    o.mesa = [x - b.x0, y - b.y0];
+    o.tamanho = [w, h];
+    x += w + 5; fila = Math.max(fila, h);
+  }
+  return objetos;
+}
+
+// ═══════════════════════════ PONTO CRUZ ═══════════════════════════
+const E_GRELHA = 1.2;
+function furosGrelha(nx, ny, p) {
+  const h = (p - Math.max(0.9, 0.42 * p)) / 2, out = [];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+    const x = (i - nx / 2) * p, y = (j - ny / 2) * p;
+    out.push(ret(x - h, y - h, x + h, y + h));
+  }
+  return { furos: out, margem: h + 1.2 };
+}
+const comFuros = (ext, furos) => [...ext, ...furos.map((f) => f.slice().reverse())];
+
+/** Exemplo de bordado (só na pré-visualização): um coração em cruzes. */
+const CORACAO = ['0011000110', '0111101111', '1111111111', '1111111111', '1111111111', '0111111110', '0011111100', '0001111000', '0000110000'];
+function exemploBordado(nx, ny, p) {
+  const k = Math.max(1, Math.floor(Math.min(nx / 10, ny / 9))), larg = p * 0.42, out = [];
+  const x0 = Math.floor((nx - 10 * k) / 2), y0 = Math.floor((ny - 9 * k) / 2);
+  for (let j = 0; j < 9 * k; j++) for (let i = 0; i < 10 * k; i++) {
+    if (CORACAO[8 - Math.floor(j / k)][Math.floor(i / k)] !== '1') continue;
+    const x = (x0 + i - nx / 2) * p, y = (y0 + j - ny / 2) * p;
+    if (x < (-nx / 2) * p - 1e-6 || y < (-ny / 2) * p - 1e-6) continue;
+    out.push(...traco([[x, y], [x + p, y + p]], larg), ...traco([[x + p, y], [x, y + p]], larg));
+  }
+  return uni(out);
+}
+
+/** Contorno do porta-chaves, com espaço para um quadrado de meio-lado hx × hy. */
+function formaPortaChaves(forma, hx, hy) {
+  const nucleo = [ret(-hx, -hy, hx, hy)], h = Math.max(hx, hy);
+  if (forma === 'Flor') {
+    const n = 8, pet = Array.from({ length: n }, (_, i) => { const a = (2 * PI * i) / n; return elipse(1.24 * h * Math.cos(a), 1.24 * h * Math.sin(a), 0.5 * h, 0.44 * h, a, 48); });
+    return semBuracos(uni([...nucleo, elipse(0, 0, 1.3 * h, 1.3 * h, 0, 96), ...pet]));
+  }
+  if (forma === 'Redonda') return uni([elipse(0, 0, Math.hypot(hx, hy) + 0.6, Math.hypot(hx, hy) + 0.6, 0, 120)]);
+  if (forma === 'Coração') {
+    // quadrado rodado a 45° (lado s) com um semicírculo em cada lado de cima; ponta arredondada no fim
+    const FOLE = Math.min(hx, hy) * 0.16, h0 = h; hx -= FOLE / Math.SQRT2; hy -= FOLE / Math.SQRT2;
+    const cor = (s, dy) => {
+      const d = s * Math.SQRT1_2, q = d / 2, pts = [[0, dy - d]];
+      for (let i = 0; i <= 40; i++) { const t = -PI / 4 + (PI * i) / 40; pts.push([q + (s / 2) * Math.cos(t), dy + q + (s / 2) * Math.sin(t)]); }
+      for (let i = 0; i <= 40; i++) { const t = PI / 4 + (PI * i) / 40; pts.push([-q + (s / 2) * Math.cos(t), dy + q + (s / 2) * Math.sin(t)]); }
+      return pol(pts);
+    };
+    const cabe = (s, dy) => { const c = cor(s, dy); for (let i = -4; i <= 4; i++) for (const [x, y] of [[(hx * i) / 4, hy], [(hx * i) / 4, -hy], [hx, (hy * i) / 4], [-hx, (hy * i) / 4]]) if (C.Clipper.PointInPolygon(P(x, y), c) === 0) return false; return true; };
+    let melhor = null;
+    for (let f = -0.6; f <= 0.61; f += 0.05) {
+      let a = h, b = 5 * h;
+      if (!cabe(b, f * h)) continue;
+      for (let i = 0; i < 14; i++) { const m = (a + b) / 2; if (cabe(m, f * h)) b = m; else a = m; }
+      if (!melhor || b < melhor[0]) melhor = [b, f * h];
+    }
+    return off([cor(...(melhor ?? [3 * h0, 0]))], FOLE);
+  }
+  if (forma === 'Gato') {
+    const r = Math.min(hx, hy) * 0.45, corpo = retR(2 * hx + 3, 2 * hy + 3, r);
+    const orelha = (s) => off([pol([[s * (hx - 0.5), hy * 0.4], [s * (hx + 0.2), hy + h * 0.62], [s * hx * 0.22, hy + 0.5]])], 1.2);
+    return off(off(semBuracos(uni([...corpo, ...orelha(1), ...orelha(-1)])), -1.8), 1.8);
+  }
+  // Ondas: semicírculos à volta
+  const W = hx + 0.6, H = hy + 0.6, bolas = [];
+  const nX = Math.max(3, Math.round((2 * W) / 6)), nY = Math.max(3, Math.round((2 * H) / 6)), r = Math.max(W / nX, H / nY) * 1.08;
+  for (let i = 0; i <= nX; i++) for (const y of [-H, H]) bolas.push(elipse(-W + (2 * W * i) / nX, y, r, r, 0, 36));
+  for (let j = 1; j < nY; j++) for (const x of [-W, W]) bolas.push(elipse(x, -H + (2 * H * j) / nY, r, r, 0, 36));
+  return semBuracos(uni([ret(-W, -H, W, H), ...bolas]));
+}
+
+function portaChaves(p, glifo, final, exemplo) {
+  const nx = Math.round(num(p.pontos_largura, 10, 6, 24)), ny = Math.round(num(p.pontos_altura, 10, 6, 24)), ps = num(p.ponto_mm, 2.5, 2, 4);
+  const folga = num(p.folga, 0.2, 0.05, 0.5), dz = final ? 0.2 : 0.3;
+  const { furos, margem } = furosGrelha(nx, ny, ps);
+  const gx = nx * ps + 2 * margem, gy = ny * ps + 2 * margem;
+  const px = gx + 2 * folga, py = gy + 2 * folga;
+  const FUNDO = 1.6, VAZIO = 1.4, zg = FUNDO + VAZIO, H = zg + E_GRELHA + 1;
+  let cont = formaPortaChaves(String(p.forma ?? 'Flor'), px / 2 + 1.8, py / 2 + 1.8);
+  const yt = topoEm0(cont), ya = yt + 2.2;
+  cont = uni([...cont, elipse(0, ya, 4.8, 4.8, 0, 48), ret(-4.8, yt - 2.5, 4.8, ya)]);
+  const argola = [elipse(0, ya, 2.3, 2.3, 0, 32)];
+  cont = dif(cont, argola);
+  const nerv = [];                                                   // nervuras que apertam a grelha
+  for (const s of [-1, 1]) for (const f of [-0.28, 0.28]) nerv.push(elipse(s * (px / 2 + 0.9 - folga), f * py, 1, 1, 0, 24), elipse(f * px, s * (py / 2 + 0.9 - folga), 1, 1, 0, 24));
+  const bolso = dif([ret(-px / 2, -py / 2, px / 2, py / 2)], nerv), vao = [ret(-gx / 2 + 1.1, -gy / 2 + 1.1, gx / 2 - 1.1, gy / 2 - 1.1)];
+  const txt = espelharX(textoEm(p.texto, num(p.tamanho_texto, 7, 3, 14), gx * 0.98, gy * 0.8, glifo, final));
+  const f = [];
+  if (txt.length) f.push({ z0: 0, z1: 0.6, regiao: dif(cont, txt) }, { z0: 0.6, z1: FUNDO, regiao: cont });
+  else f.push({ z0: 0, z1: FUNDO, regiao: cont });
+  f.push({ z0: FUNDO, z1: zg, regiao: dif(cont, vao) });
+  const RA = 1.4, zr = H - RA;                                        // bordo de cima arredondado
+  f.push({ z0: zg, z1: Math.max(zg, zr), regiao: dif(cont, bolso) });
+  for (let z = Math.max(zg, zr); z < H - 1e-6; z += dz) {
+    const z1 = Math.min(H, z + dz), t = ((z + z1) / 2 - zr) / RA;
+    f.push({ z0: z, z1, regiao: dif(off(cont, -RA * (1 - Math.sqrt(Math.max(0, 1 - t * t))) * 0.9), bolso) });
+  }
+  const objs = [
+    { id: 'moldura', partes: [{ id: 'moldura', nome: 'Porta-chaves', cor: hex(p.cor_moldura, '#F472B6'), fatias: f }], montado: { p: [0, 0, 0], r: [0, 0, 0] } },
+    { id: 'grelha', partes: [{ id: 'grelha', nome: 'Grelha para bordar', cor: hex(p.cor_grelha, '#FFFFFF'), fatias: [{ z0: 0, z1: E_GRELHA, regiao: comFuros([ret(-gx / 2, -gy / 2, gx / 2, gy / 2)], furos) }] }], montado: { p: [0, 0, zg], r: [0, 0, 0] } },
+  ];
+  if (exemplo) objs[1].exemplo = { z0: E_GRELHA, z1: E_GRELHA + 0.5, regiao: exemploBordado(nx, ny, ps) };
+  const b = bb(cont);
+  return { objetos: objs, info: { texto: `${nx} × ${ny} pontos · ${(b.x1 - b.x0).toFixed(0)} × ${(b.y1 - b.y0).toFixed(0)} mm · grelha ${gx.toFixed(1).replace('.', ',')} × ${gy.toFixed(1).replace('.', ',')} mm`, largura: b.x1 - b.x0, altura: b.y1 - b.y0 } };
+}
+
+function etiqueta(p, glifo, final, exemplo) {
+  const nx = Math.round(num(p.pontos_largura, 14, 6, 40)), ny = Math.round(num(p.pontos_altura, 16, 6, 40)), ps = num(p.ponto_mm, 2.5, 2, 4);
+  const { furos, margem } = furosGrelha(nx, ny, ps);
+  const gx = nx * ps + 2 * margem, gy = ny * ps + 2 * margem, E = num(p.espessura, 1.6, 1, 3), REL = 0.6;
+  const temTexto = String(p.texto ?? '').trim() !== '' && !!glifo, hTxt = temTexto ? num(p.tamanho_texto, 7, 3, 14) * 1.25 + 2 : 0;
+  const w = gx + 6, yB = -gy / 2 - 3 - hTxt, yT = gy / 2 + 12.5, hw = w / 2, cy = (yB + yT) / 2, h = yT - yB, forma = String(p.forma ?? 'Clássica');
+  let c;
+  if (forma === 'Arco') c = uni([ret(-hw, yB, hw, gy / 2 + 2), ...inter([elipse(0, gy / 2 + 2, hw, Math.min(hw, 16), 0, 120)], [ret(-hw, gy / 2, hw, 1e3)])]);
+  else if (forma === 'Ondas') {
+    const nX = Math.max(4, Math.round(w / 7)), nY = Math.max(4, Math.round(h / 7)), r = Math.max(w / nX, h / nY) * 0.54, bolas = [];
+    for (let i = 0; i <= nX; i++) for (const y of [yB, yT]) bolas.push(elipse(-hw + (w * i) / nX, y, r, r, 0, 32));
+    for (let j = 1; j < nY; j++) for (const x of [-hw, hw]) bolas.push(elipse(x, yB + (h * j) / nY, r, r, 0, 32));
+    c = semBuracos(uni([ret(-hw, yB, hw, yT), ...bolas]));
+  } else if (forma === 'Bilhete') c = dif([ret(-hw - 1.5, yB - 1.5, hw + 1.5, yT)], [[-1, yB - 1.5], [1, yB - 1.5], [-1, yT], [1, yT]].map(([s, y]) => elipse(s * (hw + 1.5), y, 4.5, 4.5, 0, 48)));
+  else { const k = Math.min(9, hw * 0.4); c = off([pol([[-hw + 1, yB + 1], [hw - 1, yB + 1], [hw - 1, yT - k], [hw - k, yT - 1], [-hw + k, yT - 1], [-hw + 1, yT - k]])], 1); }
+  const yf = yT - 6, furo = [elipse(0, yf, 2.4, 2.4, 0, 36)];
+  const corpo = dif(c, furo);
+  const rebordo = p.rebordo === false || p.rebordo === 0 || p.rebordo === '0' || p.rebordo === 'false' ? [] : dif(off(c, -0.6), off(c, -1.7));
+  const aro = rebordo.length ? dif([elipse(0, yf, 4, 4, 0, 40)], furo) : [];
+  const txt = temTexto ? mover(textoEm(p.texto, num(p.tamanho_texto, 7, 3, 14), w - 7, hTxt - 1.6, glifo, final), 0, yB + 2.4 + (hTxt - 1.6) / 2) : [];
+  const area = [ret(-gx / 2, -gy / 2, gx / 2, gy / 2)];               // o relevo nunca tapa a grelha
+  const relevo = dif(uni([...rebordo, ...aro, ...txt]), area);
+  const partes = [{ id: 'etiqueta', nome: 'Etiqueta', cor: hex(p.cor_moldura, '#FFFFFF'), fatias: [{ z0: 0, z1: E, regiao: comFuros(corpo, furos) }] }];
+  if (relevo.length) partes.push({ id: 'relevo', nome: 'Texto e rebordo', cor: hex(p.cor_relevo, '#DC2626'), fatias: [{ z0: E, z1: E + REL, regiao: relevo }] });
+  const o = { id: 'etiqueta', partes, montado: { p: [0, -cy, 0], r: [0, 0, 0] } };
+  if (exemplo) o.exemplo = { z0: E, z1: E + 0.5, regiao: exemploBordado(nx, ny, ps) };
+  const b = bb(c);
+  return { objetos: [o], info: { texto: `${nx} × ${ny} pontos · ${(b.x1 - b.x0).toFixed(0)} × ${(b.y1 - b.y0).toFixed(0)} mm`, largura: b.x1 - b.x0, altura: b.y1 - b.y0, trocaZ: E } };
+}
+
+// ── floreados em relevo ──
+// Cada elemento é { cor, forma(k): região à escala k (0–1) em torno do seu centro, z0, h, sulco? }:
+// à altura z a escala é a de uma cúpula. O sulco (nervura da folha, espiral da rosa) abre-se por cima.
+const cupula = (t) => Math.sqrt(Math.max(0, 1 - t * t));
+function petala(cx, cy, r0, comp, larg, ang, z0, h, cor = 'flores') {
+  const c = Math.cos(ang), s = Math.sin(ang), mx = cx + (r0 + comp / 2) * c, my = cy + (r0 + comp / 2) * s;
+  return { cor, z0, h, forma: (k) => [elipse(mx, my, (comp / 2) * (0.35 + 0.65 * k), (larg / 2) * k, ang, 28)] };
+}
+const botao = (cx, cy, r, z0, h, cor = 'miolos') => ({ cor, z0, h, forma: (k) => [elipse(cx, cy, r * k, r * k, 0, 32)] });
+function folha(cx, cy, comp, ang, h = 1.8) {
+  const c = Math.cos(ang), s = Math.sin(ang), n = 14, larg = comp * 0.42;
+  const cont = (k) => { const pts = []; for (let l = 1; l >= -1; l -= 2) for (let i = 0; i <= n; i++) { const t = l > 0 ? i / n : 1 - i / n, x = comp * (0.5 + (t - 0.5) * (0.5 + 0.5 * k)), y = l * (larg / 2) * k * Math.sin(PI * t ** 0.85); pts.push([cx + x * c - y * s, cy + x * s + y * c]); } return [pol(pts)]; };
+  return { cor: 'folhas', z0: 0, h, forma: cont, sulco: { de: 0.45, reg: traco([[cx + comp * 0.12 * c, cy + comp * 0.12 * s], [cx + comp * 0.86 * c, cy + comp * 0.86 * s]], Math.max(0.5, comp * 0.045)) } };
+}
+function flor(estilo, cx, cy, R, rot) {
+  const out = [], h = Math.max(1.4, Math.min(3, R * 0.2));
+  if (estilo === 'Margaridas') {
+    for (let i = 0; i < 11; i++) out.push(petala(cx, cy, R * 0.2, R * 0.8, R * 0.42, rot + (2 * PI * i) / 11, 0, h));
+    out.push(botao(cx, cy, R * 0.3, 0, h * 1.75));
+  } else if (estilo === 'Rosas') {
+    for (let i = 0; i < 6; i++) out.push(petala(cx, cy, R * 0.18, R * 0.82, R * 0.86, rot + (2 * PI * i) / 6, 0, h));
+    for (let i = 0; i < 5; i++) out.push(petala(cx, cy, R * 0.05, R * 0.66, R * 0.66, rot + 0.4 + (2 * PI * i) / 5, 0, h * 1.5));
+    const esp = []; for (let i = 0; i <= 60; i++) { const t = i / 60, a = rot + t * 4.2 * PI, r = R * 0.42 * t; esp.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
+    out.push({ ...botao(cx, cy, R * 0.44, 0, h * 2.1, 'flores'), sulco: { de: 0.55, reg: traco(esp, Math.max(0.5, R * 0.055)) } });
+  } else {
+    for (let i = 0; i < 5; i++) out.push(petala(cx, cy, R * 0.12, R * 0.88, R * 0.78, rot + (2 * PI * i) / 5, 0, h));
+    for (let i = 0; i < 5; i++) out.push(petala(cx, cy, R * 0.1, R * 0.5, R * 0.42, rot + PI / 5 + (2 * PI * i) / 5, 0, h * 1.5));
+    out.push(botao(cx, cy, R * 0.17, 0, h * 1.95));
+  }
+  return out;
+}
+function floreados(estilo, wi, hi, b) {
+  const el = [], mx = wi / 2 + b / 2, my = hi / 2 + b / 2, soFolhas = estilo === 'Folhagem';
+  const Rc = b * 0.6, Rm = b * 0.4, Rp = b * 0.24;
+  // cantos
+  for (const [sx, sy] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) {
+    const cx = sx * mx, cy = sy * my, a = Math.atan2(sy, sx);
+    if (soFolhas) {
+      for (const d of [-1.9, -1.1, -0.35, 0.35, 1.1, 1.9]) el.push(folha(cx, cy, b * (Math.abs(d) > 1.5 ? 0.78 : 0.66), a + d, 2.2));
+      for (let i = 0; i < 3; i++) el.push(botao(cx + b * 0.13 * Math.cos(a + (2 * PI * i) / 3), cy + b * 0.13 * Math.sin(a + (2 * PI * i) / 3), b * 0.1, 0, 3.4));
+    } else {
+      for (const d of [2.15, -2.15, 1.55, -1.55]) el.push(folha(cx + Rc * 0.45 * Math.cos(a + d), cy + Rc * 0.45 * Math.sin(a + d), Rc * (Math.abs(d) > 2 ? 1.05 : 0.85), a + d, 1.8));
+      el.push(...flor(estilo, cx, cy, Rc, a));
+    }
+  }
+  // lados: ramo ondulado, folhas alternadas e flores
+  for (const [comp, dir, ox, oy] of [[wi + b, 0, 0, my], [wi + b, PI, 0, -my], [hi + b, PI / 2, -mx, 0], [hi + b, -PI / 2, mx, 0]]) {
+    const L = comp - 2 * Rc * 0.8, c = Math.cos(dir), s = Math.sin(dir), am = b * 0.12;
+    const nOnda = Math.max(2, 2 * Math.round(L / (b * 2.6)));
+    const pt = (t) => { const u = (t - 0.5) * L, v = am * Math.sin(nOnda * PI * t); return [ox + u * c - v * s, oy + u * s + v * c]; };
+    const linha = Array.from({ length: 61 }, (_, i) => pt(i / 60));
+    const reg = traco(linha, Math.max(1.2, b * 0.055)), fino = traco(linha, 0.7);
+    el.push({ cor: 'folhas', z0: 0, h: 1.2, forma: (k) => (k > 0.6 ? reg : fino) });
+    const flores = soFolhas ? [] : L > b * 5.5 ? [[0.5, Rm], [0.22, Rp], [0.78, Rp]] : L > b * 1.6 ? [[0.5, Rm]] : [];
+    const nF = Math.max(2, Math.round(L / (b * 0.42)));
+    for (let i = 0; i < nF; i++) {
+      const t = (i + 0.5) / nF, [x, y] = pt(t);
+      if (flores.some(([tf, r]) => Math.abs(t - tf) * L < r * 0.8)) continue;
+      const lado = i % 2 ? 1 : -1;
+      el.push(folha(x, y, b * 0.4, dir + lado * 0.95, 1.7));
+      if (soFolhas && i % 3 === 1) el.push(botao(x - lado * b * 0.17 * -s, y - lado * b * 0.17 * c, b * 0.065, 0, 2.4));
+    }
+    for (const [t, r] of flores) {
+      const [x, y] = pt(t);
+      if (r === Rm) for (const d of [0.35, -0.35, PI - 0.35, PI + 0.35]) el.push(folha(x + r * 0.5 * Math.cos(dir + d), y + r * 0.5 * Math.sin(dir + d), r * 1.0, dir + d, 1.7));
+      el.push(...flor(estilo, x, y, r, dir + 0.3));
+    }
+  }
+  return el;
+}
+
+function moldura(p, glifo, final, exemplo) {
+  const nx = Math.round(num(p.pontos_largura, 30, 14, 60)), ny = Math.round(num(p.pontos_altura, 30, 14, 60)), ps = num(p.ponto_mm, 2.5, 2, 4);
+  const folga = num(p.folga, 0.2, 0.05, 0.5), b = num(p.largura_moldura, 28, 22, 45), dz = 0.2 * (final ? 1 : 2);
+  const { furos, margem } = furosGrelha(nx, ny, ps);
+  const gx = nx * ps + 2 * margem, gy = ny * ps + 2 * margem, LAB = 1.2;
+  const wi = gx - 2 * LAB, hi = gy - 2 * LAB, E = 6, zg = E - 1.4;     // aba da frente: 1,4 mm
+  const placa = retR(wi + 2 * b, hi + 2 * b, Math.min(8, b * 0.3)), aberto = [ret(-wi / 2, -hi / 2, wi / 2, hi / 2)];
+  const el = String(p.floreado ?? 'Flores') === 'Sem floreados' ? [] : floreados(String(p.floreado ?? 'Flores'), wi, hi, b);
+  const livre = off(aberto, 2.6);                                     // o floreado não entra no aro de dentro
+  const pegada = dif(uni(el.flatMap((e) => e.forma(1))), livre);
+  const cont = semBuracos(uni([...placa, ...off(off(uni([...placa, ...pegada]), 5), -4.4)]));   // a base acompanha as flores que saem do retângulo
+  const px = gx / 2 + folga, py = gy / 2 + folga, bolso = [ret(-px, -py, px, py)];
+  // linguetas que seguram a grelha por trás
+  const ling = [[0, 1], [0, -1], [1, 0], [-1, 0]].map(([x, y]) => (x ? ret(x * px - 0.5, -6, x * px + 0.5, 6) : ret(-6, y * py - 0.5, 6, y * py + 0.5)));
+  const zl = zg - E_GRELHA - 0.15;
+  // furo de fechadura para o prego / parafuso
+  const yk = hi / 2 + LAB + folga + 2 + 4.6, kEnt = elipse(0, yk, 4.6, 4.6, 0, 40), kFenda = traco([[0, yk], [0, yk + 8]], 4.2), kLargo = traco([[0, yk], [0, yk + 8]], 9.2);
+  const f = [
+    { z0: 0, z1: zl - 0.6, regiao: null }, { z0: zl - 0.6, z1: zl, regiao: null, l: 1 }, { z0: zl, z1: zg, regiao: null },
+  ].flatMap((q) => { const cortes = [0, 1.6, 4].filter((z) => z > q.z0 && z < q.z1), zs = [q.z0, ...cortes, q.z1]; return zs.slice(1).map((z1, i) => ({ z0: zs[i], z1, l: q.l })); })
+    .map(({ z0, z1, l }) => { const zm = (z0 + z1) / 2; return { z0, z1, regiao: dif(cont, [...(l ? dif(bolso, ling) : bolso), ...(zm < 1.6 ? uni([kEnt, ...kFenda]) : zm < 4 ? kLargo : [])]) }; });
+  f.push({ z0: zg, z1: E, regiao: dif(cont, aberto) });
+  // aros + floreados, em degraus
+  const partes = { flores: [], folhas: [], miolos: [] };
+  const zMax = Math.max(1.4, ...el.map((e) => e.z0 + e.h));
+  for (let z = 0; z < zMax - 1e-6; z += dz) {
+    const zm = z + dz / 2, t = (h) => cupula(zm / h);
+    const reg = { flores: [], folhas: [], miolos: [] };
+    for (const e of el) {
+      const u = (zm - e.z0) / e.h;
+      if (u < 0 || u >= 0.985) continue;
+      let r = e.forma(cupula(u));
+      if (e.sulco && u > e.sulco.de) r = dif(r, e.sulco.reg);
+      reg[e.cor].push(...r);
+    }
+    const mi = dif(uni(reg.miolos), livre), fl = dif(dif(uni(reg.flores), livre), mi), fo = dif(dif(uni(reg.folhas), livre), [...mi, ...fl]);
+    if (mi.length) partes.miolos.push({ z0: E + z, z1: E + z + dz, regiao: mi });
+    if (fl.length) partes.flores.push({ z0: E + z, z1: E + z + dz, regiao: fl });
+    if (fo.length) partes.folhas.push({ z0: E + z, z1: E + z + dz, regiao: fo });
+    const aros = [];
+    if (zm < 1.4) { const k = 1.1 * t(1.4); aros.push(...dif(off(aberto, 1.1 + k), off(aberto, 1.1 - k))); }
+    if (zm < 1) { const k = 1 * t(1); aros.push(...dif(off(placa, -1.2 + k), off(placa, -1.2 - k))); }
+    if (aros.length) f.push({ z0: E + z, z1: E + z + dz, regiao: dif(uni(aros), [...mi, ...fl, ...fo]) });
+  }
+  const o1 = { id: 'moldura', partes: [{ id: 'moldura', nome: 'Moldura', cor: hex(p.cor_moldura, '#FFFFFF'), fatias: f }], montado: { p: [0, 0, 0], r: [0, 0, 0] } };
+  if (partes.folhas.length) o1.partes.push({ id: 'folhas', nome: 'Folhas e ramos', cor: hex(p.cor_folhas, '#16A34A'), fatias: partes.folhas });
+  if (partes.flores.length) o1.partes.push({ id: 'flores', nome: 'Flores', cor: hex(p.cor_flores, '#F472B6'), fatias: partes.flores });
+  if (partes.miolos.length) o1.partes.push({ id: 'miolos', nome: soMiolo(p), cor: hex(p.cor_miolos, '#FACC15'), fatias: partes.miolos });
+  const o2 = { id: 'grelha', partes: [{ id: 'grelha', nome: 'Grelha para bordar', cor: hex(p.cor_grelha, '#FFFFFF'), fatias: [{ z0: 0, z1: E_GRELHA, regiao: comFuros([ret(-gx / 2, -gy / 2, gx / 2, gy / 2)], furos) }] }], montado: { p: [0, 0, zg - E_GRELHA], r: [0, 0, 0] } };
+  if (exemplo) o2.exemplo = { z0: E_GRELHA, z1: E_GRELHA + 0.5, regiao: exemploBordado(nx, ny, ps) };
+  const q = bb(cont), L = q.x1 - q.x0, A = q.y1 - q.y0;
+  return { objetos: [o1, o2], info: { texto: `${nx} × ${ny} pontos · moldura ${L.toFixed(0)} × ${A.toFixed(0)} mm${Math.max(L, A) > 250 ? ' · ⚠️ maior do que 250 mm: confirma se cabe na tua impressora' : ''}`, largura: L, altura: A } };
+}
+const soMiolo = (p) => (p.floreado === 'Folhagem' ? 'Bagas' : 'Centro das flores');
+
+// ═══════════════════════════ CONTAS COM LETRAS ═══════════════════════════
+// Conta: esfera de raio R cortada por um quadrado (faces planas à frente, atrás e aos lados) e
+// por cima/baixo a ±0,7 R (inclinação máxima ≈ 45°, sem suportes). Encaixe hexagonal, para as
+// letras ficarem todas viradas para a frente.
+const FC = 0.82, FZ = 0.7, ESPIGA = 5, PROF = 1.2;
+const hexag = (af, r = 0) => pol(Array.from({ length: 6 }, (_, i) => { const a = PI / 6 + (i * PI) / 3; return [((af / 2 + r) / Math.cos(PI / 6)) * Math.cos(a), ((af / 2 + r) / Math.cos(PI / 6)) * Math.sin(a)]; }));
+const CORACAO_C = pol(Array.from({ length: 80 }, (_, i) => { const t = (2 * PI * i) / 80; return [16 * Math.sin(t) ** 3, 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)]; }));
+
+/** Cruzamentos da região com a reta y = v → intervalos em x. */
+function intervalos(reg, v) {
+  const y = v * ESC + 0.37, xs = [];
+  for (const p of reg) for (let i = 0; i < p.length; i++) {
+    const a = p[i], b = p[(i + 1) % p.length];
+    if ((a.Y > y) !== (b.Y > y)) xs.push(a.X + ((y - a.Y) * (b.X - a.X)) / (b.Y - a.Y));
+  }
+  xs.sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] - xs[i] > 50) out.push([xs[i] / ESC, xs[i + 1] / ESC]);
+  return out;
+}
+
+function contas(p, glifo, final) {
+  const uso = String(p.usar ?? 'Candeeiro (casquilho E14)'), cand = uso.startsWith('Candeeiro'), horiz = uso.includes('horizontal');
+  const s = num(p.tamanho, 50, cand ? 46 : 26, 80), R = s / 2 / FC, a = s / 2, H = 2 * FZ * R, dz = final ? 0.2 : 0.5;
+  const folga = num(p.folga, 0.25, 0.1, 0.5), sa = semAmsBC(p);
+  const canal = cand ? 7 : 0, af = cand ? 19 : Math.max(8, s * 0.34), esp = cand ? ESPIGA : Math.min(ESPIGA, s * 0.12);
+  const letras = [...String(p.nome ?? 'MIA').toLocaleUpperCase('pt-PT')].filter((c) => c.trim()).slice(0, cand ? 8 : 12);
+  if (!letras.length) letras.push('*');
+  // letras: todas à mesma escala, dentro do círculo da face plana
+  const rFace = Math.sqrt(R * R - a * a) * 0.92;
+  const crus = letras.map((c) => {
+    const r = c === '*' ? [CORACAO_C.map((q) => ({ X: q.X, Y: q.Y }))] : glifo ? textoParaPaths(c, 30, glifo, final) : [];
+    if (!r.length) return null;
+    const q = bb(r); return { r, cx: (q.x0 + q.x1) / 2, cy: (q.y0 + q.y1) / 2, d: Math.hypot(q.x1 - q.x0, q.y1 - q.y0) / 2, h: q.y1 - q.y0 };
+  });
+  const kL = Math.min(...crus.filter(Boolean).map((c) => Math.min(rFace / c.d, (1.45 * rFace) / c.h)), 1e3);
+  const regs = crus.map((c) => (c ? c.r.map((pt) => pt.map((q) => ({ X: Math.round((q.X - c.cx * ESC) * kL), Y: Math.round((q.Y - c.cy * ESC) * kL) }))) : []));
+  const cCorpo = hex(p.cor_contas, '#FFFFFF'), cLetra = hex(p.cor_letras, '#111111');
+
+  const secao = (z) => { const r = Math.sqrt(Math.max(0, R * R - z * z)); return r <= a ? [elipse(0, 0, r, r, 0, 56)] : inter([elipse(0, 0, r, r, 0, 72)], [ret(-a, -a, a, a)]); };
+  const furoCanal = canal ? [elipse(0, 0, canal, canal, 0, 40)] : [];
+  const femea = (z) => {                                               // encaixe por baixo, com o teto a 45°
+    if (z < esp + 0.4) return [hexag(af, folga)];
+    const r = af / 2 + folga - (z - esp - 0.4);
+    return r > Math.max(canal, 0.4) ? inter([hexag(af, folga)], [elipse(0, 0, r * 1.1, r * 1.1, 0, 40)]) : [];
+  };
+  const macho = (z0) => { const m = dif([hexag(af)], furoCanal), m2 = dif([hexag(af, -0.6)], furoCanal); return [{ z0, z1: z0 + esp - 0.6, regiao: m }, { z0: z0 + esp - 0.6, z1: z0 + esp, regiao: m2 }]; };
+
+  const nL = letras.length, objs = [];
+  letras.forEach((c, i) => {
+    const primeira = i === 0, ultima = i === nL - 1;
+    const temMacho = cand || (horiz ? !ultima : !primeira), temFemea = cand || horiz ? cand || !primeira : true;
+    // letra no plano (x da conta, z da conta); na horizontal roda 90° para se ler deitada
+    const reg = horiz ? regs[i].map((pt) => pt.map((q) => ({ X: -q.Y, Y: q.X }))) : regs[i];
+    const cova = sa ? off(reg, 0.15) : reg;
+    const corpo = [], letra = [];
+    const zs = []; for (let z = 0; z < H - 1e-6; z += dz) zs.push(z); zs.push(H);
+    for (let k = 0; k + 1 < zs.length; k++) {
+      const z0 = zs[k], z1 = zs[k + 1], zm = (z0 + z1) / 2, sec = secao(zm - H / 2);
+      const iv = intervalos(cova, zm - H / 2);
+      const bloco = iv.map(([x0, x1]) => ret(x0, -a - 1, x1, -a + PROF));
+      const cortes = [...furoCanal, ...(temFemea ? femea(zm) : []), ...bloco];
+      corpo.push({ z0, z1, regiao: cortes.length ? dif(sec, uni(cortes)) : sec });
+      if (!sa && iv.length) letra.push({ z0, z1, regiao: inter(sec, bloco) });
+    }
+    if (temMacho) corpo.push(...macho(H));
+    const partes = [{ id: 'contas', nome: 'Contas', cor: cCorpo, fatias: corpo }];
+    if (letra.length) partes.push({ id: 'letras', nome: 'Letras', cor: cLetra, fatias: letra });
+    objs.push({ id: `conta_${i}`, letra: c, partes, reg: regs[i] });
+  });
+
+  const extra = [];
+  let zBase = 0, alt = 0, info;
+  if (cand) {
+    const altura = nL * H, Rb = Math.min(105, Math.max(s * 1.05, altura * 0.27)), hb = 26, corB = hex(p.cor_base, '#1E3A8A');
+    const fB = [], RC = 18, z45 = 10, zs = [0, 3, 9]; for (let z = 10; z < 21.2; z += dz) zs.push(z); zs.push(21.2, 22); for (let z = 22; z < hb - 1e-6; z += dz) zs.push(z); zs.push(hb);
+    const zz = [...new Set(zs.map((z) => Math.round(z * 1000) / 1000))].sort((x, y) => x - y);
+    for (let k = 0; k + 1 < zz.length; k++) {
+      const z0 = zz[k], z1 = zz[k + 1], zm = (z0 + z1) / 2, u = Math.max(0, (zm - 21) / 5);
+      const ext = elipse(0, 0, Rb - 5 * (1 - cupula(u)), undefined, 0, 160);
+      const rc = zm < z45 ? RC : Math.max(canal, RC - (zm - z45));     // câmara do cabo, teto a 45°
+      const cortes = [elipse(0, 0, rc, rc, 0, 64)];
+      if (zm < 9) cortes.push(...(zm < 3 ? [ret(-4.5, 0, 4.5, RC + 5), ret(-4.5, RC + 9, 4.5, Rb + 5)] : [ret(-4.5, 0, 4.5, Rb + 5)]));   // saída do cabo, com barra para a braçadeira
+      fB.push({ z0, z1, regiao: dif([ext], uni(cortes)) });
+    }
+    fB.push(...macho(hb));
+    extra.push({ id: 'base', partes: [{ id: 'base', nome: 'Base', cor: corB, fatias: fB }], montado: { p: [0, 0, 0], r: [0, 0, 0] } });
+    zBase = hb;
+    // topo (imprime-se virado: a placa do casquilho na mesa)
+    const rT = Math.sqrt(R * R - (H / 2) ** 2), hT = 4 + 6 + esp + 0.4, fT = [], zt = [0]; for (let z = dz; z < hT - 1e-6; z += dz) zt.push(z); zt.push(hT);
+    const zq = [...new Set([...zt, 4, 10].map((z) => Math.round(z * 1000) / 1000))].sort((x, y) => x - y);
+    for (let k = 0; k + 1 < zq.length; k++) {
+      const z0 = zq[k], z1 = zq[k + 1], zm = (z0 + z1) / 2, re = Math.max(15, rT - 4) + (Math.max(rT, 16) - Math.max(15, rT - 4)) * Math.min(1, zm / 5);
+      const dentro = zm < 4 ? [elipse(0, 0, 5.25, 5.25, 0, 40)] : zm < 10 ? [elipse(0, 0, 10.5, 10.5, 0, 48)] : [hexag(af, folga), elipse(0, 0, 9, 9, 0, 40)];
+      fT.push({ z0, z1, regiao: dif([elipse(0, 0, re, re, 0, 96)], uni(dentro)) });
+    }
+    const zTopo = zBase + nL * H;
+    extra.push({ id: 'topo', partes: [{ id: 'base', nome: 'Topo (casquilho)', cor: corB, fatias: fT }], montado: { p: [0, 0, zTopo + hT], r: [PI, 0, 0] } });
+    alt = zTopo + hT;
+    if (!/^sem/i.test(String(p.abajur ?? ''))) {
+      const rb = Math.max(62, s * 1.25), rt = rb * 0.68, hA = Math.max(150, s * 2.6), n = 48, seg = n * 8, amp = 2.2, esA = 1.2, tri = [];
+      const raio = (i, r) => r + amp * Math.cos((2 * PI * n * i) / seg);
+      const v = (i, r, z) => { const t = (2 * PI * i) / seg; return [r * Math.cos(t), r * Math.sin(t), z]; };
+      const q = (A, B, D, F) => { tri.push(...A, ...B, ...D, ...A, ...D, ...F); };
+      for (let i = 0; i < seg; i++) {
+        const j = (i + 1) % seg, e = (k, r) => raio(k, r), d = (k, r) => raio(k, r) - esA;
+        q(v(i, e(i, rb), 0), v(j, e(j, rb), 0), v(j, e(j, rt), hA), v(i, e(i, rt), hA));
+        q(v(j, d(j, rb), 0), v(i, d(i, rb), 0), v(i, d(i, rt), hA), v(j, d(j, rt), hA));
+        q(v(i, d(i, rb), 0), v(j, d(j, rb), 0), v(j, e(j, rb), 0), v(i, e(i, rb), 0));
+        q(v(j, d(j, rt), hA), v(i, d(i, rt), hA), v(i, e(i, rt), hA), v(j, e(j, rt), hA));
+      }
+      const ri = rb - amp - 0.1, aranha = dif(uni([elipse(0, 0, 15, 15, 0, 64), ret(-ri, -5, ri, 5), ret(-5, -ri, 5, ri)]), [elipse(0, 0, 5.25, 5.25, 0, 40)]);
+      extra.push({ id: 'abajur', partes: [{ id: 'abajur', nome: 'Abajur', cor: hex(p.cor_abajur, '#FFFFFF'), tri, fatias: [{ z0: 0, z1: 3, regiao: aranha }] }], montado: { p: [0, 0, alt], r: [0, 0, 0] } });
+      alt += hA;
+    }
+    info = { texto: `${nL} ${nL === 1 ? 'conta' : 'contas'} · base Ø ${(2 * Rb).toFixed(0)} mm · altura ≈ ${alt.toFixed(0)} mm`, altura: alt };
+  } else if (!horiz) {
+    const Rb = Math.max(s * 0.62, nL * H * 0.2), hb = Math.max(5, s * 0.12), fB = [];
+    for (let z = 0; z < hb - 1e-6; z += dz) { const z1 = Math.min(hb, z + dz), u = Math.max(0, ((z + z1) / 2 - hb + 3) / 3); fB.push({ z0: z, z1, regiao: [elipse(0, 0, Rb - 3 * (1 - cupula(u)), undefined, 0, 120)] }); }
+    fB.push(...macho(hb));
+    extra.push({ id: 'base', partes: [{ id: 'base', nome: 'Base', cor: hex(p.cor_base, '#1E3A8A'), fatias: fB }], montado: { p: [0, 0, 0], r: [0, 0, 0] } });
+    zBase = hb; alt = hb + nL * H;
+    info = { texto: `${nL} ${nL === 1 ? 'conta' : 'contas'} · altura ${alt.toFixed(0)} mm`, altura: alt };
+  } else info = { texto: `${nL} ${nL === 1 ? 'conta' : 'contas'} · comprimento ${(nL * H).toFixed(0)} mm`, altura: s, largura: nL * H };
+
+  objs.forEach((o, i) => { o.montado = horiz ? { p: [(i - nL / 2) * H, 0, a], r: [0, PI / 2, 0] } : { p: [0, 0, zBase + (nL - 1 - i) * H], r: [0, 0, 0] }; });
+  if (sa) {                                                            // letras à parte, deitadas, para colar
+    const e = PROF + 0.4;
+    objs.slice().forEach((o, i) => {
+      if (!o.reg.length) return;
+      const base = o.montado.p, m = horiz ? [base[0] + H / 2, -a + PROF, a] : [0, -a + PROF, base[2] + H / 2];
+      extra.push({ id: `letra_${i}`, partes: [{ id: 'letras', nome: 'Letras', cor: cLetra, fatias: [{ z0: 0, z1: e, regiao: o.reg }] }], montado: { p: m, r: [PI / 2, 0, 0] } });
+    });
+  }
+  return { objetos: [...objs, ...extra], info };
+}
+
+// ═══════════════════════════ ENTRADA ═══════════════════════════
+export function gerarBordadoContas(gerador, params, glifo, { final = true, exemplo = false } = {}) {
+  const p = params ?? {};
+  let r;
+  if (gerador === GERADOR_CONTAS) r = contas(p, glifo, final);
+  else r = p.produto === 'etiqueta' ? etiqueta(p, glifo, final, exemplo) : p.produto === 'moldura' ? moldura(p, glifo, final, exemplo) : portaChaves(p, glifo, final, exemplo);
+  arrumar(r.objetos);
+  return { ...r, semAms: semAmsBC(p) };
+}
+
+/** Triângulos de uma parte (sem posição). */
+export function trisParte(parte) {
+  const t = parte.fatias?.length ? fatiasParaTriangulos(parte.fatias.filter((f) => f.regiao.length)) : [];
+  if (parte.tri) for (let i = 0; i < parte.tri.length; i++) t.push(parte.tri[i]);
+  return t;
+}
+
+/** Para o prato: uma entrada por cor/peça [{ nome, cor, tri }]; filtro opcional por objeto. */
+export function partesNaMesa(r, filtro = null) {
+  const m = new Map();
+  for (const o of r.objetos) {
+    if (filtro && !filtro(o)) continue;
+    for (const pt of o.partes) {
+      const k = `${pt.nome}|${pt.cor}`;
+      if (!m.has(k)) m.set(k, { nome: pt.nome, cor: pt.cor, tri: [] });
+      const alvo = m.get(k).tri, t = trisParte(pt);
+      for (let i = 0; i < t.length; i += 3) alvo.push(t[i] + o.mesa[0], t[i + 1] + o.mesa[1], t[i + 2]);
+    }
+  }
+  return [...m.values()].filter((x) => x.tri.length);
+}
+
+/** Instruções (LEIA-ME) de cada modelo. */
+export function guiaBordadoContas(gerador, p, r) {
+  const L = [];
+  if (gerador === GERADOR_CONTAS) {
+    L.push('Contas com letras', '', `  ${r.info.texto}`, '', 'Impressão: sem suportes, cada peça na posição em que vem.');
+    if (r.semAms) L.push('  Imprime as letras à parte, noutra cor, e cola-as nas covas da frente das contas.');
+    L.push('Montagem: as contas encaixam umas nas outras pelo hexágono, com as letras para a frente.', '  Uma gota de cola em cada encaixe deixa o conjunto firme.');
+    if (String(p.usar ?? 'Candeeiro').startsWith('Candeeiro')) L.push('',
+      'CANDEEIRO — 230 V, LÊ ANTES DE MONTAR',
+      '  A ligação elétrica deve ser feita por quem tenha conhecimentos para isso, com a ficha desligada.',
+      '  • Casquilho E14 de plástico com marcação CE, de duplo isolamento (classe II), com tubo roscado M10x1 de plástico (15 mm ou mais).',
+      '  • Só lâmpada LED E14, no máximo 6 W. Nunca incandescente nem halogéneo: aquecem e amolecem o plástico.',
+      '  • Cabo de 2 condutores com bainha (H03VVH2-F 2 x 0,75 mm² ou superior), com interruptor e ficha, com marcação CE.',
+      '  • Imprime o topo e o abajur em PETG (o PLA amolece perto dos 55 °C).',
+      '', 'Ordem:',
+      '  1. Passa o cabo pela saída de trás da base e sobe-o pelo centro da base, das contas e do topo.',
+      '  2. Prende o cabo à barra da saída, por baixo da base, com uma braçadeira: um puxão no cabo não pode chegar ao casquilho.',
+      '  3. Liga o casquilho; põe o abajur em cima do topo, passa o tubo M10 pelos dois furos e aperta a porca por dentro do topo.',
+      '  4. Encaixa o topo na última conta e cola os encaixes. Os fios nunca podem ficar acessíveis.',
+      '  5. Imprime a base com 100 % de enchimento (ou dá-lhe peso) e confirma que o candeeiro não tomba com um toque no abajur.',
+      '  6. Verifica que nada aquece ao fim de 1 hora ligado.',
+      '', '  Para vender: um candeeiro a 230 V é um aparelho elétrico e precisa de marcação CE feita por quem o põe à venda.');
+  } else {
+    const n = { etiqueta: 'Etiqueta para bordar', moldura: 'Moldura de parede para ponto cruz' }[p.produto] ?? 'Porta-chaves para ponto cruz';
+    L.push(n, '', `  ${r.info.texto}`, '', 'Impressão: sem suportes, camada de 0,2 mm, as peças como vêm (a grelha deitada).');
+    if (r.semAms && p.produto === 'etiqueta') L.push(`  Troca de cor (Color Change / Pause / M600) aos ${r.info.trocaZ.toFixed(2).replace('.', ',')} mm para o texto e o rebordo.`);
+    if (r.semAms && p.produto === 'moldura') L.push('  Troca de cor (opcional) aos 6,00 mm: o floreado sai todo na segunda cor.');
+    L.push('Bordar: cada cruz ocupa 4 furos, como no tecido Aida. Usa uma agulha de ponta redonda.');
+    if (p.produto === 'moldura') L.push('Montar: a grelha bordada entra por trás e fica presa nas quatro linguetas (com uma gota de cola em cada canto fica definitiva).', 'Pendurar: furo de fechadura atrás, em cima, para um prego ou parafuso com cabeça até 8 mm.');
+    else if (p.produto !== 'etiqueta') L.push('Montar: a grelha bordada entra pela frente e fica apertada nas nervuras. Se ficar larga, uma gota de cola em cada canto.');
+    else L.push('Remata as linhas por trás, rentes à etiqueta. O furo de cima é para a fita.');
+  }
+  return ['pp3d.pt', '', ...L, ''].join('\r\n');
+}
