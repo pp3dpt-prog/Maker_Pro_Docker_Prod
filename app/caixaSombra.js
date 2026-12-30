@@ -5,7 +5,7 @@
  * Imagem → silhueta → quatro paredes cujo recorte, com uma luz pequena no centro, projeta a figura
  * grande na parede da sala. Peças: 4 paredes (deitadas), base de pendurar e a coluna da luz: tubo preto,
  * anel de acrílico transparente (comprado), suporte do LED e tampa. Um só LED, virado para a parede da
- * sala e escondido pela tampa: a luz sai a toda a volta pelo anel.
+ * sala e escondido pela tampa: a luz sai a toda a volta pelo anel. Opcional: painel de fundo com uma imagem.
  * Eixos: parede da sala em z=0, x para a direita, y para cima, luz em (0,0,h). Tudo em mm.
  */
 import earcut from 'earcut';
@@ -15,10 +15,11 @@ export const LADO_MAX = 640;                      // a imagem enviada já vem re
 export const PADRAO_SOMBRA = {
   tamanho: 380, largura: 170, altura: 170, luz: 130, pos_x: 50, pos_y: 50,
   limiar: 50, suavizar: 1, espessura: 1.6, ponte: 1.6, inverter: 0, alimentacao: 'USB',
+  fundo: 'Nenhum', fundo_tamanho: 85, fundo_y: 0, fundo_inverter: 0,
 };
-const LIMITES = { tamanho: [200, 900], largura: [80, 220], altura: [80, 220], luz: [70, 160], pos_x: [0, 100], pos_y: [0, 100], limiar: [2, 98], suavizar: [0, 8], espessura: [1.2, 3], ponte: [1, 4] };
+const LIMITES = { tamanho: [200, 900], largura: [80, 220], altura: [80, 220], luz: [70, 160], pos_x: [0, 100], pos_y: [0, 100], limiar: [2, 98], suavizar: [0, 8], espessura: [1.2, 3], ponte: [1, 4], fundo_tamanho: [30, 150], fundo_y: [-60, 60] };
 export function normalizarSombra(p = {}) {
-  const r = { inverter: p.inverter ? 1 : 0, alimentacao: p.alimentacao === 'Pilhas' ? 'Pilhas' : 'USB' };
+  const r = { inverter: p.inverter ? 1 : 0, alimentacao: p.alimentacao === 'Pilhas' ? 'Pilhas' : 'USB', fundo: ['Mesma', 'Outra'].includes(p.fundo) ? p.fundo : 'Nenhum', fundo_inverter: p.fundo_inverter ? 1 : 0 };
   for (const [k, [a, b]] of Object.entries(LIMITES)) { const v = Number(p[k] ?? PADRAO_SOMBRA[k]); r[k] = Math.max(a, Math.min(b, Number.isFinite(v) ? v : PADRAO_SOMBRA[k])); }
   return r;
 }
@@ -63,9 +64,26 @@ export function medidas(M, params) {
 /** Posição da caixa (em %) com menos zonas soltas. */
 export function melhorPosicao(M, params) { const [x, y] = best(M, medidas(M, params)); return { pos_x: Math.round(x / M.w * 1000) / 10, pos_y: Math.round(y / M.h * 1000) / 10 }; }
 
+/** Desenho do painel de fundo: o da sombra ou outra imagem (leitura de lerImagem); null se não houver. */
+export function mascaraFundo(M, outra, params) {
+  const q = normalizarSombra(params);
+  if (q.fundo === 'Mesma') return M;
+  return q.fundo === 'Outra' && outra ? mascaraSombra(outra, { limiar: outra.limiar, inverter: outra.inverter ? !q.fundo_inverter : q.fundo_inverter, suavizar: 1 }) : null;
+}
+/** Onde fica o desenho no painel, para usar com sample(). */
+export function medidasFundo(F, p, params) {
+  const q = normalizarSombra(params), [X, Y] = meioPainel(p), mm = Math.min(2 * X / (F.w - 20), 2 * Y / (F.h - 20)) * q.fundo_tamanho / 100;
+  return { mm, cx: F.w / 2, cy: F.h / 2 + q.fundo_y / 100 * Y / mm };
+}
+
 /** Tudo o que o site mostra e o servidor descarrega. */
-export function construirSombra(M, params) {
+export function construirSombra(M, params, F = null) {
   const p = medidas(M, params), { walls, parts } = build(M, p), avisos = [];
+  if (F) {
+    const partes = painel(F, p, medidasFundo(F, p, params)); parts.push(...partes);
+    if (partes.length < 2) avisos.push('O desenho não chega a aparecer no painel de fundo: muda o tamanho ou a posição.');
+    if (normalizarSombra(params).alimentacao === 'Pilhas') avisos.push('O suporte das pilhas fica por cima do painel e tapa parte da imagem do fundo.');
+  }
   let claro = 0, n = 0;
   for (let y = -p.ay; y <= p.ay; y += 4) for (let x = -p.ax; x <= p.ax; x += 4) { n++; if (sample(M, p, x, y) < 0.5) claro++; }
   if (walls.some((w) => w.clipped)) avisos.push('A sombra é grande demais para esta caixa e fica cortada: diminui a sombra ou aumenta a caixa.');
@@ -79,7 +97,11 @@ export function guiaSombra(r, params) {
   const q = normalizarSombra(params), pil = q.alimentacao === 'Pilhas', f = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
   return ['pp3d.pt — Caixa de Sombra', '', `Sombra: ${f(q.tamanho / 10)} cm no maior lado | Caixa: ${f(q.largura)} × ${f(q.altura)} mm`, '',
     'IMPRIMIR', '- Paredes: deitadas, em preto opaco, 100% de enchimento, sem suportes.', '- Base: como vem no ficheiro.',
-    '- Tubo: de pé, em preto opaco, com aba na primeira camada para não cair.', '- Tampa da luz: com o topo na mesa, em preto opaco, de preferência em PETG por causa do calor do LED.', '- Suporte do LED: deitado, em preto.', '',
+    '- Tubo: de pé, em preto opaco, com aba na primeira camada para não cair.', '- Tampa da luz: com o topo na mesa, em preto opaco, de preferência em PETG por causa do calor do LED.', '- Suporte do LED: deitado, em preto.',
+    ...(q.fundo !== 'Nenhum' ? ['- Painel de fundo: com a frente virada para a mesa, como vem no ficheiro. O desenho (fundo_desenho.stl) vai noutra cor, embutido nos primeiros 0,6 mm.',
+      '  Com troca automática de cores: abre os dois ficheiros juntos, como um só objeto com duas partes.',
+      '  Com uma só cor de cada vez: imprime os dois em separado e cola o desenho no rebaixo da frente do painel. Lixa a borda se ficar justo.',
+      '  O desenho aparece espelhado no programa de impressão. É mesmo assim: fica direito visto de frente.'] : []), '',
     'COMPRAR', '- 1 LED branco de 5 mm "chapéu de palha", transparente (não difuso), de 0,5 W.',
     `- 1 resistência de ${pil ? 15 : 18} ohm, 1/2 W. Se o teu LED for dos fracos, de 20 mA, usa ${pil ? 68 : 100} ohm, 1/4 W.`,
     `- Tubo de acrílico transparente com 10 mm por fora e 8 mm por dentro, cortado a ${f(anel(r.p))} mm.`,
@@ -89,7 +111,8 @@ export function guiaSombra(r, params) {
     '3. Põe o suporte dentro da tampa, com o LED virado para fora dela, e encaixa o anel de acrílico por baixo, com os fios por dentro. Prende-o com um pingo de cola, sem sujar o acrílico.',
     '   Encosta os fios ao acrílico: assim quase não se notam na sombra.',
     '4. Passa os fios pelo tubo preto e encaixa o anel no topo do tubo, até ao fundo.',
-    '5. Encaixa o tubo na base, com o rasgo do pé virado para a parede de baixo, e tira o cabo por aí e pela abertura dessa parede.',
+    ...(q.fundo !== 'Nenhum' ? ['   Passa o cabo pela calha da base e só depois assenta o painel por cima, com os furos de pendurar para cima. Cola-o com uns pingos de cola.'] : []),
+    '5. Encaixa o tubo na base, com o rasgo do pé virado para baixo, e leva o cabo pela calha até sair pela borda de baixo. A calha aceita cabos até 3,8 mm.',
     '6. Testa a luz antes de colar. Cola as paredes nos rasgos da base. Entalhes no pé: 1 cima, 2 direita, 3 baixo, 4 esquerda.',
     '   Os entalhes ficam do lado esquerdo nas paredes de cima e de baixo, e em cima nas laterais.',
     '7. Pendura a caixa em dois parafusos com cabeça até 8 mm.', ''].join('\r\n');
@@ -128,7 +151,7 @@ function wall(M, p, s) {
   const bridges = connect(f, nu, nz, du, dz, p.bridge);
   // marcas de montagem no encaixe (1 a 4 entalhes) e passagem do cabo na parede de baixo
   const cut = (u0, u1, z1) => { for (let j = 0; j < nz; j++) for (let i = 0; i < nu; i++) if (U(i) > u0 && U(i) < u1 && Z(j) < z1) f[j * nu + i] = -.5; };
-  if (s === 2) { for (let j = 0; j < nz; j++) for (let i = 0; i < nu; i++) if (Math.abs(U(i)) < 7 && Z(j) < 12) f[j * nu + i] = .5; cut(-2.6, 2.6, 9); }
+  if (s === 2) cut(-2.7, 2.7, BASE);
   for (let k = 0; k <= s; k++) { const c = (L / 2 - 8 - 4 * k) * (s % 2 ? 1 : -1); cut(c - 1, c + 1, 4); }
   return { s, L, a, sg, f, nu, nz, du, dz, top, clipped, bridges };
 }
@@ -223,11 +246,34 @@ function base(p) {
   const R = (x, y) => rect(-x, -y, x, y);
   const key = x => { const l = [], y = p.ay * .55; for (let a = 122; a <= 418; a += 8) l.push([x + 4.2 * Math.cos(a * Math.PI / 180), y + 4.2 * Math.sin(a * Math.PI / 180)]); for (let a = 0; a <= 180; a += 15) l.push([x + 2.2 * Math.cos(a * Math.PI / 180), y + 9 + 2.2 * Math.sin(a * Math.PI / 180)]); return rev(l); };
   const keys = [key(-p.ax * .5), key(p.ax * .5)], c = .15;
-  extrude([R(X, Y), ...keys], 0, GROOVE, out);
-  extrude([R(X, Y), rev(R(p.ax + g, p.ay + g)), R(p.ax - g, p.ay - g), ...keys, rev(circ(TUBO + c))], GROOVE - .05, BASE, out);
+  // calha do cabo: do tubo até à borda de baixo, tapada pelo painel de fundo quando existe
+  const w = 2.7, xi = p.ax + g, yi = p.ay + g, xp = p.ax - g, yp = p.ay - g, rt = TUBO + c, a = Math.asin(w / rt), volta = [];
+  for (let k = 0; k <= 64; k++) { const t = -Math.PI / 2 - a - (2 * Math.PI - 2 * a) * k / 64; volta.push([rt * Math.cos(t), rt * Math.sin(t)]); }
+  extrude([R(X, Y), ...keys], 0, 1, out);
+  extrude([[[-X, -Y], [-w, -Y], [-w, 0], [w, 0], [w, -Y], [X, -Y], [X, Y], [-X, Y]], ...keys], .95, GROOVE, out);
+  extrude([[[-X, -Y], [-w, -Y], [-w, -yi], [-xi, -yi], [-xi, yi], [xi, yi], [xi, -yi], [w, -yi], [w, -Y], [X, -Y], [X, Y], [-X, Y]],
+    [[-xp, -yp], [-w, -yp], ...volta, [w, -yp], [xp, -yp], [xp, yp], [-xp, yp]], ...keys], GROOVE - .05, BASE, out);
   // casquilho redondo para o tubo; a abertura, virada para a parede de baixo, deixa sair o cabo
   extrude([arco(TUBO + c, TUBO + c + 2.4, 5.4)], BASE - .05, 16, out);
   return out;
+}
+// painel de fundo: assenta na base, dentro das paredes, com a frente na mesa (x espelhado) e o desenho embutido.
+// Tem os furos de pendurar e o do casquilho; o cabo passa por baixo, na calha da base.
+const PAINEL = 1.4, EMBUTIDO = 0.6;
+const meioPainel = p => [p.ax - p.t / 2 - .4, p.ay - p.t / 2 - .4];
+function painel(F, p, m) {
+  const [X, Y] = meioPainel(p), nu = Math.round(2 * X / STEP) + 1, nz = Math.round(2 * Y / STEP) + 1, du = 2 * X / (nu - 1), dz = 2 * Y / (nz - 1);
+  const livre = new Float32Array(nu * nz), preto = new Float32Array(nu * nz), resto = new Float32Array(nu * nz), ky = p.ay * .55;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nu; i++) {
+    const x = X - i * du, y = j * dz - Y, k = j * nu + i, ax = Math.abs(x) - p.ax * .5;
+    const d = Math.min(Math.hypot(x, y) - TUBO - 2.9, Math.hypot(ax, y - ky) - 4.5, Math.hypot(ax, y - Math.max(ky, Math.min(ky + 9, y))) - 2.5);
+    const s = sample(F, m, x, y) - .5, l = Math.max(-.5, Math.min(.5, d / STEP * .5));
+    livre[k] = l; preto[k] = Math.min(s, l); resto[k] = Math.min(-s, l);
+  }
+  const g = { nu, nz, du, dz }, des = extrude(contours({ ...g, f: preto }), 0, EMBUTIDO, []), pl = extrude(contours({ ...g, f: resto }), 0, EMBUTIDO + .05, []);
+  extrude(contours({ ...g, f: livre }), EMBUTIDO, PAINEL, pl);
+  const comum = { place: (x, y, z) => [X - x, y - Y, BASE + PAINEL - z], up: .3 };
+  return [{ name: 'fundo', tris: pl, size: [2 * X, 2 * Y, PAINEL], ...comum }, ...(des.length ? [{ name: 'fundo-desenho', tris: des, size: [2 * X, 2 * Y, EMBUTIDO], ...comum }] : [])];
 }
 const circ = (r, n = 72) => Array.from({ length: n }, (_, i) => [r * Math.cos(i * 2 * Math.PI / n), r * Math.sin(i * 2 * Math.PI / n)]);
 // coroa aberta em baixo (−y) com um rasgo de largura l

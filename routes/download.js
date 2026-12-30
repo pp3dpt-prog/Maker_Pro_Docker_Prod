@@ -396,6 +396,7 @@ export async function downloadStl(req, res) {
     const isCaixaLuzNeon = tipo === 'caixa-luz-neon';
     const isStencil = tipo === ENGINE_STENCIL, isSombra = tipo === ENGINE_SOMBRA, isQuadro = tipo === ENGINE_QUADRO || isStencil || isSombra;
     if (isQuadro) validarCaminhoImagem(paramsNormalizados.image_path, user.id);
+    if (isSombra && paramsNormalizados.fundo === 'Outra') validarCaminhoImagem(paramsNormalizados.fundo_path, user.id);
     if (!isVetor && !isQuadro && !isCubo && !isCaixaLuzLito && !isTermo && !isCaixaLuzLogo && !isCaixaLuzNeon && typeof paramsNormalizados.image_path === 'string' && paramsNormalizados.image_path.startsWith('uploads/')) {
       const imgUid = uuid();
       const rawPath  = path.join(TMP_DIR, `img_raw_${imgUid}.png`);
