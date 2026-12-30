@@ -3,8 +3,8 @@
  * entre o backend (app/caixaSombra.js) e o site (lib/caixaSombra.js).
  *
  * Imagem → silhueta → quatro paredes cujo recorte, com uma luz pequena no centro, projeta a figura
- * grande na parede da sala. Peças: 4 paredes (deitadas), base de pendurar, haste dos LEDs e, à
- * frente, uma tampa (opcional) com o pedaço do desenho que a caixa tapa.
+ * grande na parede da sala. Peças: 4 paredes (deitadas), base de pendurar, haste dos LEDs,
+ * separador (cada LED ilumina só a sua parede, senão a sombra sai dupla nas diagonais) e, à frente, uma tampa (opcional) com o pedaço do desenho que a caixa tapa.
  * Eixos: parede da sala em z=0, x para a direita, y para cima, luz em (0,0,h). Tudo em mm.
  */
 import earcut from 'earcut';
@@ -12,7 +12,7 @@ import earcut from 'earcut';
 export const ENGINE_SOMBRA = 'caixa-sombra';
 export const LADO_MAX = 640;                      // a imagem enviada já vem reduzida a isto pelo site
 export const PADRAO_SOMBRA = {
-  tamanho: 380, largura: 130, altura: 130, luz: 100, pos_x: 50, pos_y: 50,
+  tamanho: 380, largura: 170, altura: 170, luz: 130, pos_x: 50, pos_y: 50,
   limiar: 50, suavizar: 1, espessura: 1.6, ponte: 1.6, inverter: 0, alimentacao: 'USB', tampa: 1,
 };
 const LIMITES = { tamanho: [200, 900], largura: [80, 220], altura: [80, 220], luz: [70, 160], pos_x: [0, 100], pos_y: [0, 100], limiar: [2, 98], suavizar: [0, 8], espessura: [1.2, 3], ponte: [1, 4] };
@@ -68,6 +68,7 @@ export function construirSombra(M, params) {
   let claro = 0, n = 0;
   for (let y = -p.ay; y <= p.ay; y += 4) for (let x = -p.ax; x <= p.ax; x += 4) { n++; if (sample(M, p, x, y) < 0.5) claro++; }
   if (walls.some((w) => w.clipped)) avisos.push('A sombra é grande demais para esta caixa e fica cortada: diminui a sombra ou aumenta a caixa.');
+  if (Math.max(M.w, M.h) * p.mm > 5.8 * Math.min(p.ax, p.ay)) avisos.push('A caixa é pequena para uma sombra deste tamanho e as pontas ficam desfocadas: aumenta a caixa ou diminui a sombra.');
   if (!p.tampa && claro / n > 0.25) avisos.push('A caixa sai para fora da figura e tapa zonas claras: diminui-a, muda a posição ou usa a tampa frontal.');
   if (normalizarSombra(params).alimentacao === 'Pilhas' && (p.ay < 65 || p.ax < 32)) avisos.push('O suporte de 3 pilhas AA precisa de uma caixa com pelo menos 130 mm de altura.');
   return { p, walls, parts, avisos, pontes: walls.reduce((s, w) => s + w.bridges, 0), maior: Math.max(...parts.flatMap((q) => q.size)) };
@@ -77,6 +78,7 @@ export function guiaSombra(r, params) {
   const q = normalizarSombra(params), pil = q.alimentacao === 'Pilhas', f = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
   return ['pp3d.pt — Caixa de Sombra', '', `Sombra: ${f(q.tamanho / 10)} cm no maior lado | Caixa: ${f(q.largura)} × ${f(q.altura)} mm`, '',
     'IMPRIMIR', '- Paredes: deitadas, em preto opaco, 100% de enchimento, sem suportes.', '- Base: como vem no ficheiro.', '- Haste: deitada, de preferência em PETG por causa do calor dos LEDs.',
+    '- Separador: com a chapa na mesa, em preto opaco, 100% de enchimento. É ele que evita a sombra dupla.',
     ...(r.p.tampa ? ['- Tampa: com a frente virada para a mesa, como vem no ficheiro, em branco. O desenho (tampa_desenho.stl) vai em preto, embutido nos primeiros 0,6 mm.',
       '  Com troca automática de cores: abre os dois ficheiros juntos, como um só objeto com duas partes.',
       '  Com uma só cor de cada vez: imprime os dois ficheiros em separado e cola o desenho no rebaixo da frente da tampa. Lixa a borda se ficar justo.',
@@ -89,14 +91,18 @@ export function guiaSombra(r, params) {
     '3. Passa o cabo pela abertura da parede de baixo e só depois o soldas.',
     '4. Testa a luz antes de colar. Cola as paredes nos rasgos da base. Entalhes no pé: 1 cima, 2 direita, 3 baixo, 4 esquerda.',
     '   Os entalhes ficam do lado esquerdo nas paredes de cima e de baixo, e em cima nas laterais.',
-    '5. Pendura a caixa em dois parafusos com cabeça até 8 mm.',
-    ...(r.p.tampa ? ['6. Encaixa a tampa na ponta da haste e alinha-a com os lados da caixa e com a sombra, vista de frente a 2 ou 3 metros. Só depois a colas.'] : []), ''].join('\r\n');
+    '5. Encaixa o separador na ponta da haste, com as palas viradas para a base, a passar entre os LEDs e a apontar para os cantos da caixa.',
+    '   A chapa fica logo acima dos LEDs, sem lhes tocar. Cada LED deve iluminar só a parede que tem à frente.',
+    '6. Pendura a caixa em dois parafusos com cabeça até 8 mm.',
+    ...(r.p.tampa ? ['7. Encaixa a tampa na ponta da haste e alinha-a com os lados da caixa e com a sombra, vista de frente a 2 ou 3 metros. Só depois a colas.'] : []), ''].join('\r\n');
 }
 
 // ── Geometria ──
 const BASE = 5, GROOVE = 2, RIM = 8, LIP = 2.4, STEP = 0.4, SMAX = 4.6;
 // tampa: folga acima da luz, espessura, altura do desenho embutido, casquilho e distância de quem olha
 const FOLGA = 10, TAMPA = 2, EMBUTIDO = 0.6, CASQ = 5, OLHAR = 2500;
+// LEDs: distância da face ao centro da haste. Separador: altura do topo acima da luz, chapa, e palas
+const LED = 2.8, SEP = 5, CHAPA = 1.2, PALA = 16, PALA_E = 1, FUNDO1 = 11, FUNDO2 = 20;
 const SIDES = ['cima', 'direita', 'baixo', 'esquerda'];
 
 // M: {d:Float32Array 0..1 (1 = sombra), w, h}; p.mm = mm de sombra por pixel; p.cx/cy = centro da caixa em px
@@ -111,7 +117,7 @@ const wallLen = (p, s) => s % 2 ? 2 * p.ay - p.t - .2 : 2 * p.ax + p.t;
 
 function wall(M, p, s) {
   const L = wallLen(p, s), a = s % 2 ? p.ax : p.ay, sg = s < 2 ? 1 : -1, cap = p.h * (1 - 1 / SMAX);
-  const at = (u, z) => { const k = p.h / (p.h - z), q = sg * a * k; return s % 2 ? sample(M, p, q, u * k) : sample(M, p, u * k, q); };
+  const at = (u, z) => { const k = p.h / (p.h - z), q = sg * (LED + (a - LED) * k); return s % 2 ? sample(M, p, q, u * k) : sample(M, p, u * k, q); };
   const nu = Math.round(L / STEP) + 1, du = L / (nu - 1);
   let top = RIM, clipped = false;
   for (let z = cap; z > RIM; z -= STEP) { let hit = false; for (let i = 0; i < nu; i++) if (at(-L / 2 + i * du, z) > .5) { hit = true; break; } if (hit) { top = z; break; } }
@@ -228,8 +234,27 @@ function base(p) {
 function stem(p) {
   const H = p.h - GROOVE, out = [];
   extrude([rect(0, 0, H - 12, 2.2)], 0, 8, out); extrude([rect(0, 5.8, H - 12, 8)], 0, 8, out);
-  extrude([rect(0, 2, H - 12, 6)], 0, 2, out); extrude([rect(H - 22, 1.99, H + (p.tampa ? FOLGA - .5 : 2.5), 6.01)], 0, 4, out);
+  extrude([rect(0, 2, H - 12, 6)], 0, 2, out); extrude([rect(H - 22, 1.99, H + (p.tampa ? FOLGA : SEP) - .5, 6.01)], 0, 4, out);
   return out;
+}
+
+// palas em planta: do canto da haste para o canto da caixa. A parte de baixo começa já fora do corpo da haste.
+function palas(p) {
+  const l = Math.hypot(p.ax, p.ay), dx = p.ax / l, dy = p.ay / l, o = [];
+  for (const sx of [1, -1]) for (const sy of [1, -1]) {
+    const em = d => [sx * (2.3 + dx * d), sy * (2.3 + dy * d)], fora = Math.min((4.9 - 2.3) / dx, ((sy > 0 ? 6.9 : 2.9) - 2.3) / dy);
+    o.push({ a: em(0), m: em(Math.min(PALA - 2, fora)), b: em(PALA) });
+  }
+  return o;
+}
+// separador impresso com a chapa na mesa: encaixa na ponta da haste, por cima dos LEDs, com as palas entre eles
+function separador(p) {
+  const P = palas(p), X = Math.abs(P[0].b[0]) + 1, Y = Math.abs(P[0].b[1]) + 1, out = [];
+  const pala = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = [(b[1] - a[1]) / l * PALA_E / 2, -(b[0] - a[0]) / l * PALA_E / 2], r = [[a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]], [b[0] - n[0], b[1] - n[1]], [a[0] - n[0], a[1] - n[1]]].map(([x, y]) => [X - x, y + Y]); return area(r) > 0 ? r : rev(r); };
+  extrude([rect(0, 0, 2 * X, 2 * Y), rev(rect(X - 2.1, Y - 2.1, X + 2.1, Y + 2.1))], 0, CHAPA, out);
+  extrude(P.map(q => pala(q.a, q.b)), CHAPA - .05, SEP + FUNDO1, out);
+  extrude(P.map(q => pala(q.m, q.b)), SEP + FUNDO1 - .05, SEP + FUNDO2, out);
+  return { name: 'separador', tris: out, size: [2 * X, 2 * Y, SEP + FUNDO2], place: (x, y, z) => [X - x, y - Y, p.h + SEP - z], up: 1.7 };
 }
 
 /** Metade da largura e da altura que a tampa cobre na parede, vista de frente. */
@@ -242,7 +267,7 @@ function lid(M, p) {
   const g = { nu, nz, du, dz }, preto = extrude(contours({ ...g, f }), 0, EMBUTIDO, []), branco = extrude(contours({ ...g, f: f.map(v => -v) }), 0, EMBUTIDO + .05, []);
   const q = r => rect(X - r, Y - r, X + r, Y + r);
   extrude([rect(0, 0, 2 * X, 2 * Y)], EMBUTIDO, TAMPA, branco); extrude([q(4.2), rev(q(2.1))], TAMPA - .05, TAMPA + CASQ, branco);
-  const comum = { place: (x, y, z) => [X - x, y - Y, p.h + FOLGA + TAMPA - z], up: 2 };
+  const comum = { place: (x, y, z) => [X - x, y - Y, p.h + FOLGA + TAMPA - z], up: 2.4 };
   return [{ name: 'tampa', tris: branco, size: [2 * X, 2 * Y, TAMPA + CASQ], ...comum }, ...(preto.length ? [{ name: 'tampa-desenho', tris: preto, size: [2 * X, 2 * Y, EMBUTIDO], ...comum }] : [])];
 }
 
@@ -251,7 +276,8 @@ function build(M, p) {
   const parts = walls.map(W => ({ name: 'parede-' + SIDES[W.s], tris: extrude(contours(W), 0, p.t, []), size: [W.L, W.top - GROOVE, p.t],
     place: (x, y, z) => { const u = x - W.L / 2, n = W.sg * (W.a - p.t / 2 + z), k = y + GROOVE; return W.s % 2 ? [n, u, k] : [u, n, k]; }, dir: [[0, 1], [1, 0], [0, -1], [-1, 0]][W.s] }));
   parts.push({ name: 'base', tris: base(p), size: [2 * p.ax + p.t + 2 * LIP, 2 * p.ay + p.t + 2 * LIP, 15], place: (x, y, z) => [x, y, z] });
-  parts.push({ name: 'haste', tris: stem(p), size: [p.h + (p.tampa ? FOLGA - 2.5 : .5), 8, 8], place: (x, y, z) => [y - 4, z - 2, x + GROOVE], up: 1 });
+  parts.push({ name: 'haste', tris: stem(p), size: [p.h + (p.tampa ? FOLGA : SEP) - 2.5, 8, 8], place: (x, y, z) => [y - 4, z - 2, x + GROOVE], up: 1 });
+  parts.push(separador(p));
   if (p.tampa) parts.push(...lid(M, p));
   return { walls, parts };
 }
@@ -261,7 +287,9 @@ export function light(walls, p, X, Y, leds) {
   let I = 0, I0 = 0;
   for (const l of leds) {
     const dx = X - l[0], dy = Y - l[1], n = dx * l[3] + dy * l[4]; if (n <= 0) continue;
-    const d2 = dx * dx + dy * dy + l[2] * l[2], w = n * l[2] / (d2 * d2); I0 += w;
+    const d2 = dx * dx + dy * dy + l[2] * l[2], w = n * l[2] / (d2 * d2);
+    if (l[5] && l[5].some(q => tapa(q, l, dx, dy, p.h))) continue;
+    I0 += w;
     const tx = dx ? ((dx > 0 ? p.ax : -p.ax) - l[0]) / dx : 9, ty = dy ? ((dy > 0 ? p.ay : -p.ay) - l[1]) / dy : 9, t = Math.min(tx, ty);
     if (t < 1) {
       const z = l[2] * (1 - t), s = tx < ty ? (dx > 0 ? 1 : 3) : (dy > 0 ? 0 : 2), W = walls[s], u = s % 2 ? l[1] + dy * t : l[0] + dx * t;
@@ -273,7 +301,14 @@ export function light(walls, p, X, Y, leds) {
   }
   return [I, I0];
 }
-export function leds(p) { const o = [], r = 2.8; for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const a of [-.9, .9]) for (const b of [-.9, .9]) o.push([x * r - y * a, y * r + x * a, p.h + b, x, y]); return o; }
+// o raio do LED para a parede bate numa pala?
+function tapa(q, l, dx, dy, h) {
+  const ex = q.b[0] - q.a[0], ey = q.b[1] - q.a[1], D = dx * ey - dy * ex; if (!D) return false;
+  const ux = q.a[0] - l[0], uy = q.a[1] - l[1], t = (ux * ey - uy * ex) / D, s = (ux * dy - uy * dx) / D; if (t <= 0 || t >= 1 || s < 0 || s > 1) return false;
+  const z = l[2] * (1 - t), m = Math.hypot(q.m[0] - q.a[0], q.m[1] - q.a[1]) / Math.hypot(ex, ey);
+  return z > h - (s < m ? FUNDO1 : FUNDO2);
+}
+export function leds(p) { const o = [], r = LED, P = palas(p); for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const a of [-.9, -.3, .3, .9]) for (const b of [-.9, .9]) o.push([x * r - y * a, y * r + x * a, p.h + b, x, y, P]); return o; }
 
 // procura a posição da caixa com menos zonas soltas
 function best(M, p) {
