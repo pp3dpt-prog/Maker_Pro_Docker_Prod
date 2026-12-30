@@ -14,7 +14,7 @@ const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.
 const fotos = new Map(), retratos = new Map();
 const guardar = (m, k, v, max) => { m.delete(k); m.set(k, v); if (m.size > max) m.delete(m.keys().next().value); return v; };
 
-async function lerFoto(caminho) {
+export async function lerFoto(caminho) {
   if (fotos.has(caminho)) return guardar(fotos, caminho, fotos.get(caminho), 4);
   const { data, error } = await supabase.storage.from(BUCKET).download(caminho);
   if (error || !data) throw Object.assign(new Error(`Erro ao descarregar a foto: ${error?.message ?? 'sem dados'}`), { status: 400 });

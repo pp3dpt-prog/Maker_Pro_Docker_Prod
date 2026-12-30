@@ -37,6 +37,8 @@ import { ficheirosQuadro } from '../app/quadroFicheiros.js';
 import { ENGINE_QUADRO } from '../app/quadroFoto.js';
 import { ficheirosStencil } from '../app/stencilFicheiros.js';
 import { ENGINE_STENCIL } from '../app/stencilFoto.js';
+import { ficheirosSombra } from '../app/caixaSombraFicheiros.js';
+import { ENGINE_SOMBRA } from '../app/caixaSombra.js';
 
 const OPENSCAD_BIN = 'openscad';
 const TMP_DIR = path.join(process.cwd(), 'tmp');
@@ -392,7 +394,7 @@ export async function downloadStl(req, res) {
     const isTermo = tipo === 'termoformagem-molde' || tipo === 'termoformagem-enfeite';
     const isCaixaLuzLogo = tipo === 'caixa-luz-logo';
     const isCaixaLuzNeon = tipo === 'caixa-luz-neon';
-    const isStencil = tipo === ENGINE_STENCIL, isQuadro = tipo === ENGINE_QUADRO || isStencil;
+    const isStencil = tipo === ENGINE_STENCIL, isSombra = tipo === ENGINE_SOMBRA, isQuadro = tipo === ENGINE_QUADRO || isStencil || isSombra;
     if (isQuadro) validarCaminhoImagem(paramsNormalizados.image_path, user.id);
     if (!isVetor && !isQuadro && !isCubo && !isCaixaLuzLito && !isTermo && !isCaixaLuzLogo && !isCaixaLuzNeon && typeof paramsNormalizados.image_path === 'string' && paramsNormalizados.image_path.startsWith('uploads/')) {
       const imgUid = uuid();
@@ -707,8 +709,8 @@ export async function downloadStl(req, res) {
       await fsp.writeFile(guiaPath, guiaCaixaLuzNeon(resN), 'ascii');
       files.push({ name: 'guia_caixa_luz_neon.txt', path: guiaPath });
     } else if (isQuadro) {
-      // Foto do cliente: stencil (um STL por placa) ou quadro. Quadro: padrão (3MF ou STL com uma troca de cor) ou tule (STL com pausa)
-      for (const f of await (isStencil ? ficheirosStencil : ficheirosQuadro)(paramsNormalizados.image_path, paramsNormalizados)) {
+      // Imagem do cliente: caixa de sombra (seis STL), stencil (um STL por placa) ou quadro. Quadro: padrão (3MF ou STL com uma troca de cor) ou tule (STL com pausa)
+      for (const f of await (isSombra ? ficheirosSombra : isStencil ? ficheirosStencil : ficheirosQuadro)(paramsNormalizados.image_path, paramsNormalizados)) {
         const p = `${base}_${f.name}`;
         await fsp.writeFile(p, f.buffer);
         files.push({ name: f.name, path: p });
