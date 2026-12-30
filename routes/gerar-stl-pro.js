@@ -26,6 +26,7 @@ import { aplicarBaseFechada } from '../lib/baseFechada.js';
 import { temLicencaComercial } from '../lib/licenca.js';
 import { scadVars } from '../lib/scad.js';
 import { lerStl, stlBinario } from '../app/ficheiros3d.js';
+import { GERADOR_RODAS, gerarRodas, rodasNaMesa } from '../app/rodasDentadas.js';
 
 // Jimp é CommonJS — compatível com ESM em Node 20
 import Jimp from 'jimp';
@@ -461,6 +462,16 @@ export async function gerarStlPro(req, res) {
       const hash = sha256(`${produtoId}|bordado-v1|${stableJson(params)}|${modo}`);
       const storagePath = `${STL_FOLDER}/${user.id}/${modo}/${produtoId}_${hash}.stl`;
       const url = await uploadFile(BUCKET, storagePath, stl, 'model/stl');
+      if (!url) return res.status(500).json({ error: 'Erro no upload do STL.' });
+      return res.json({ success: true, url, cached: false, mode: modo });
+    }
+
+    // ── Rodas dentadas (gerador JS): todas as peças na mesa ─────────────
+    if (tipoDesign(design) === GERADOR_RODAS) {
+      const modo = String(mode || 'preview').toLowerCase() === 'preview' ? 'preview' : 'final';
+      const stl = stlBinario(rodasNaMesa(gerarRodas(params)), 'rodas');
+      const hash = sha256(`${produtoId}|rodas-v1|${stableJson(params)}|${modo}`);
+      const url = await uploadFile(BUCKET, `${STL_FOLDER}/${user.id}/${modo}/${produtoId}_${hash}.stl`, stl, 'model/stl');
       if (!url) return res.status(500).json({ error: 'Erro no upload do STL.' });
       return res.json({ success: true, url, cached: false, mode: modo });
     }

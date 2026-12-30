@@ -20,6 +20,7 @@ import opentype from 'opentype.js';
 import { tipoDesign } from '../lib/tipoDesign.js';
 import { GERADORES_ILUMINARIA, gerarIluminaria, trisParaStl } from '../app/iluminarias.js';
 import { GERADORES_BORDADO } from '../app/bordadoContas.js';
+import { GERADOR_RODAS, gerarRodas, guiaRodas } from '../app/rodasDentadas.js';
 import { ficheirosBordado } from '../app/bordadoFicheiros.js';
 import { scadVars }           from '../lib/scad.js';
 import { aplicarAjusteTexto } from '../lib/textFit.js';
@@ -524,6 +525,19 @@ export async function downloadStl(req, res) {
         const p = `${base}_${f.name}`;
         await fsp.writeFile(p, f.buffer);
         files.push({ name: f.name, path: p });
+      }
+    } else if (tipo === GERADOR_RODAS) {
+      // Rodas dentadas (app/rodasDentadas.js — o MESMO código da pré-visualização): um STL por peça + LEIA-ME nos conjuntos
+      const rodas = gerarRodas(paramsNormalizados);
+      for (const q of rodas.pecas) {
+        const p = `${base}_${q.ficheiro}`;
+        await fsp.writeFile(p, stlBinario(q.tri, q.id));
+        files.push({ name: q.ficheiro, path: p });
+      }
+      if (rodas.pecas.length > 1) {
+        const p = `${base}_rodas.txt`;
+        await fsp.writeFile(p, guiaRodas(rodas), 'utf8');
+        files.push({ name: 'LEIA-ME.txt', path: p });
       }
     } else if (GERADORES_ILUMINARIA.includes(tipo)) {
       // Iluminárias: peça (JS) + base (OpenSCAD) + guia
