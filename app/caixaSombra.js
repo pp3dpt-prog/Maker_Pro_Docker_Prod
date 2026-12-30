@@ -19,7 +19,7 @@ export const PADRAO_SOMBRA = {
 };
 const LIMITES = { tamanho: [200, 900], largura: [80, 220], altura: [80, 220], luz: [70, 160], pos_x: [0, 100], pos_y: [0, 100], limiar: [2, 98], suavizar: [0, 8], espessura: [1.2, 3], ponte: [1, 4], fundo_tamanho: [30, 150], fundo_y: [-60, 60] };
 export function normalizarSombra(p = {}) {
-  const r = { inverter: p.inverter ? 1 : 0, alimentacao: p.alimentacao === 'Pilhas' ? 'Pilhas' : 'USB', fundo: ['Mesma', 'Outra'].includes(p.fundo) ? p.fundo : 'Nenhum', fundo_inverter: p.fundo_inverter ? 1 : 0 };
+  const r = { inverter: p.inverter ? 1 : 0, alimentacao: ['Pilhas', 'Bateria'].includes(p.alimentacao) ? p.alimentacao : 'USB', fundo: ['Mesma', 'Outra'].includes(p.fundo) ? p.fundo : 'Nenhum', fundo_inverter: p.fundo_inverter ? 1 : 0 };
   for (const [k, [a, b]] of Object.entries(LIMITES)) { const v = Number(p[k] ?? PADRAO_SOMBRA[k]); r[k] = Math.max(a, Math.min(b, Number.isFinite(v) ? v : PADRAO_SOMBRA[k])); }
   return r;
 }
@@ -59,7 +59,7 @@ export function mascaraSombra({ a, w, h }, params) {
 /** Medidas internas usadas pela geometria, a partir dos parâmetros do modelo. */
 export function medidas(M, params) {
   const p = normalizarSombra(params);
-  return { ax: p.largura / 2, ay: p.altura / 2, h: p.luz, t: p.espessura, bridge: p.ponte, mm: p.tamanho / M.big, cx: p.pos_x / 100 * M.w, cy: p.pos_y / 100 * M.h };
+  return { ax: p.largura / 2, ay: p.altura / 2, h: p.luz, t: p.espessura, bridge: p.ponte, bat: p.alimentacao === 'Bateria', mm: p.tamanho / M.big, cx: p.pos_x / 100 * M.w, cy: p.pos_y / 100 * M.h };
 }
 /** Posição da caixa (em %) com menos zonas soltas. */
 export function melhorPosicao(M, params) { const [x, y] = best(M, medidas(M, params)); return { pos_x: Math.round(x / M.w * 1000) / 10, pos_y: Math.round(y / M.h * 1000) / 10 }; }
@@ -72,16 +72,18 @@ export function mascaraFundo(M, outra, params) {
 }
 /** Onde fica o desenho no painel, para usar com sample(). */
 export function medidasFundo(F, p, params) {
-  const q = normalizarSombra(params), [X, Y] = meioPainel(p), mm = Math.min(2 * X / (F.w - 20), 2 * Y / (F.h - 20)) * q.fundo_tamanho / 100;
-  return { mm, cx: F.w / 2, cy: F.h / 2 + q.fundo_y / 100 * Y / mm };
+  const q = normalizarSombra(params), [X, Y] = p.bat ? meioCaixinha(p) : meioPainel(p), mm = Math.min(2 * X / (F.w - 20), 2 * Y / (F.h - 20)) * q.fundo_tamanho / 100;
+  return { X, Y, mm, cx: F.w / 2, cy: F.h / 2 + q.fundo_y / 100 * Y / mm };
 }
 
 /** Tudo o que o site mostra e o servidor descarrega. */
 export function construirSombra(M, params, F = null) {
-  const p = medidas(M, params), { walls, parts } = build(M, p), avisos = [];
-  if (F) {
-    const partes = painel(F, p, medidasFundo(F, p, params)); parts.push(...partes);
-    if (partes.length < 2) avisos.push('O desenho não chega a aparecer no painel de fundo: muda o tamanho ou a posição.');
+  const p = medidas(M, params), avisos = [];
+  if (p.bat && (p.ax < 60 || p.ay < 55)) throw Object.assign(new Error('A bateria precisa de uma caixa com pelo menos 120 mm de largura e 110 mm de altura.'), { status: 400 });
+  const { walls, parts } = build(M, p);
+  if (F || p.bat) {
+    const partes = painel(F, p, F && medidasFundo(F, p, params)); parts.push(...partes);
+    if (F && partes.length < 2) avisos.push('O desenho não chega a aparecer no painel de fundo: muda o tamanho ou a posição.');
     if (normalizarSombra(params).alimentacao === 'Pilhas') avisos.push('O suporte das pilhas fica por cima do painel e tapa parte da imagem do fundo.');
   }
   let claro = 0, n = 0;
@@ -94,28 +96,37 @@ export function construirSombra(M, params, F = null) {
 }
 
 export function guiaSombra(r, params) {
-  const q = normalizarSombra(params), pil = q.alimentacao === 'Pilhas', f = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
+  const q = normalizarSombra(params), pil = q.alimentacao === 'Pilhas', bat = q.alimentacao === 'Bateria', f = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
   return ['pp3d.pt — Caixa de Sombra', '', `Sombra: ${f(q.tamanho / 10)} cm no maior lado | Caixa: ${f(q.largura)} × ${f(q.altura)} mm`, '',
-    'IMPRIMIR', '- Paredes: deitadas, em preto opaco, 100% de enchimento, sem suportes.', '- Base: como vem no ficheiro.',
+    'IMPRIMIR', '- Paredes: deitadas, em preto opaco, 100% de enchimento, sem suportes.', bat ? '- Base e tampa da bateria (ou painel de fundo): como vêm nos ficheiros, em PETG. O carregador aquece e pode amolecer o PLA.' : '- Base: como vem no ficheiro.',
     '- Tubo: de pé, em preto opaco, com aba na primeira camada para não cair.', '- Tampa da luz: com o topo na mesa, em preto opaco, de preferência em PETG por causa do calor do LED.', '- Suporte do LED: deitado, em preto.',
     ...(q.fundo !== 'Nenhum' ? ['- Painel de fundo: com a frente virada para a mesa, como vem no ficheiro. O desenho (fundo_desenho.stl) vai noutra cor, embutido nos primeiros 0,6 mm.',
       '  Com troca automática de cores: abre os dois ficheiros juntos, como um só objeto com duas partes.',
       '  Com uma só cor de cada vez: imprime os dois em separado e cola o desenho no rebaixo da frente do painel. Lixa a borda se ficar justo.',
       '  O desenho aparece espelhado no programa de impressão. É mesmo assim: fica direito visto de frente.'] : []), '',
     'COMPRAR', '- 1 LED branco de 5 mm "chapéu de palha", transparente (não difuso), de 0,5 W.',
-    `- 1 resistência de ${pil ? 15 : 18} ohm, 1/2 W. Se o teu LED for dos fracos, de 20 mA, usa ${pil ? 68 : 100} ohm, 1/4 W.`,
+    `- 1 resistência de ${bat ? 10 : pil ? 15 : 18} ohm, 1/2 W. Se o teu LED for dos fracos, de 20 mA, usa ${bat ? 56 : pil ? 68 : 100} ohm, 1/4 W.`,
     `- Tubo de acrílico transparente com 10 mm por fora e 8 mm por dentro, cortado a ${f(anel(r.p))} mm.`,
-    pil ? '- Suporte de 3 pilhas AA com interruptor, para o fundo da caixa. Nunca 4 pilhas alcalinas.' : '- Cabo USB de 5 V: vermelho é +, preto é -. Isola os fios de dados.', '',
+    ...(bat ? ['- 1 bateria LiPo de 3,7 V tamanho 103450 (10 × 34 × 50 mm, cerca de 2000 mAh), COM placa de proteção.',
+      '- 1 módulo carregador TP4056 USB-C COM proteção (28 × 17 mm, com saídas B+, B-, OUT+ e OUT-).',
+      '- 1 interruptor basculante KCD11 de 10 × 15 mm, 2 pinos. Mede-o antes de imprimir: o furo tem 13,6 × 8,8 mm.'] : [pil ? '- Suporte de 3 pilhas AA com interruptor, para o fundo da caixa. Nunca 4 pilhas alcalinas.' : '- Cabo USB de 5 V: vermelho é +, preto é -. Isola os fios de dados.']), '',
     'MONTAR', '1. Solda fios finos ao LED e a resistência a um deles. A perna mais comprida do LED é o +. Isola tudo.',
     '2. Mete o LED no suporte, com a cabeça a sair para baixo, e passa os dois fios pelos rasgos do suporte.',
     '3. Põe o suporte dentro da tampa, com o LED virado para fora dela, e encaixa o anel de acrílico por baixo, com os fios por dentro. Prende-o com um pingo de cola, sem sujar o acrílico.',
     '   Encosta os fios ao acrílico: assim quase não se notam na sombra.',
     '4. Passa os fios pelo tubo preto e encaixa o anel no topo do tubo, até ao fundo.',
-    ...(q.fundo !== 'Nenhum' ? ['   Passa o cabo pela calha da base e só depois assenta o painel por cima, com os furos de pendurar para cima. Cola-o com uns pingos de cola.'] : []),
-    '5. Encaixa o tubo na base, com o rasgo do pé virado para baixo, e leva o cabo pela calha até sair pela borda de baixo. A calha aceita cabos até 3,8 mm.',
+    ...(q.fundo !== 'Nenhum' && !bat ? ['   Passa o cabo pela calha da base e só depois assenta o painel por cima, com os furos de pendurar para cima. Cola-o com uns pingos de cola.'] : []),
+    ...(bat ? ['5. Encaixa o tubo na base, com o rasgo do pé virado para baixo, e leva os fios para dentro da caixinha.',
+      '   LIGAÇÃO: bateria + ao B+ e bateria - ao B-. OUT+ ao interruptor, do interruptor à resistência e ao + do LED. OUT- ao - do LED.',
+      '   Confirma o + e o - com um multímetro antes de ligar a bateria: o módulo não aguenta a troca.',
+      '   Prende o módulo no berço do meio, com a ficha virada para a parede de baixo, com cola quente. Mete o interruptor na parede de baixo, por fora, antes de o soldares.',
+      '   Prende a bateria do lado esquerdo com fita de dupla face. Não a apertes, dobres nem fures, e isola todas as soldas.',
+      '   A tampa da bateria (ou o painel de fundo) é a última peça. Prende-a com fita de dupla face, para poderes trocar a bateria.',
+      '   CARREGAR: com a luz apagada, longe de coisas que ardam e sem deixar sozinha. Se a bateria inchar ou aquecer muito, não a uses mais.'] :
+      ['5. Encaixa o tubo na base, com o rasgo do pé virado para baixo, e leva o cabo pela calha até sair pela borda de baixo. A calha aceita cabos até 3,8 mm.']),
     '6. Testa a luz antes de colar. Cola as paredes nos rasgos da base. Entalhes no pé: 1 cima, 2 direita, 3 baixo, 4 esquerda.',
     '   Os entalhes ficam do lado esquerdo nas paredes de cima e de baixo, e em cima nas laterais.',
-    '7. Pendura a caixa em dois parafusos com cabeça até 8 mm.', ''].join('\r\n');
+    `7. Pendura a caixa em dois parafusos com cabeça até 8 mm.${bat ? ' Deixa 9 a 12 mm do parafuso fora da parede, a contar com a cabeça.' : ''}`, ''].join('\r\n');
 }
 
 // ── Geometria ──
@@ -145,13 +156,16 @@ function wall(M, p, s) {
   for (let z = cap; z > RIM; z -= STEP) { let hit = false; for (let i = 0; i < nu; i++) if (at(-L / 2 + i * du, z) > .5) { hit = true; break; } if (hit) { top = z; break; } }
   if (top > cap - STEP * 1.5) clipped = true;
   top = Math.min(cap, top + 1);
+  const bat = p.bat && s === 2; if (bat) top = Math.max(top, TETO + PAINEL);
   const nz = Math.round((top - GROOVE) / STEP) + 1, dz = (top - GROOVE) / (nz - 1);
   const f = new Float32Array(nu * nz), U = i => -L / 2 + i * du, Z = j => GROOVE + j * dz;
-  for (let j = 0; j < nz; j++) for (let i = 0; i < nu; i++) f[j * nu + i] = Z(j) <= RIM ? .5 : at(U(i), Z(j)) - .5;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nu; i++) f[j * nu + i] = Z(j) <= RIM || (bat && noVao(U(i)) && Z(j) < TETO + PAINEL) ? .5 : at(U(i), Z(j)) - .5;
   const bridges = connect(f, nu, nz, du, dz, p.bridge);
   // marcas de montagem no encaixe (1 a 4 entalhes) e passagem do cabo na parede de baixo
   const cut = (u0, u1, z1) => { for (let j = 0; j < nz; j++) for (let i = 0; i < nu; i++) if (U(i) > u0 && U(i) < u1 && Z(j) < z1) f[j * nu + i] = -.5; };
-  if (s === 2) cut(-2.7, 2.7, BASE);
+  if (s === 2 && !bat) cut(-2.7, 2.7, BASE);
+  // com bateria: janelas para a ficha USB-C e para o interruptor
+  if (bat) for (const [u, z, a, b] of [[0, 9, 13.5, 7.8], [INTERRUPTOR, 10.35, 13.6, 8.8]]) for (let j = 0; j < nz; j++) for (let i = 0; i < nu; i++) { const k = j * nu + i; f[k] = Math.min(f[k], Math.max(-.5, Math.min(.5, Math.max(Math.abs(U(i) - u) - a / 2, Math.abs(Z(j) - z) - b / 2) / STEP * .5))); }
   for (let k = 0; k <= s; k++) { const c = (L / 2 - 8 - 4 * k) * (s % 2 ? 1 : -1); cut(c - 1, c + 1, 4); }
   return { s, L, a, sg, f, nu, nz, du, dz, top, clipped, bridges };
 }
@@ -241,6 +255,27 @@ function extrude(loops, z0, z1, out) {
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const rev = l => l.slice().reverse();
 
+// ── Bateria: caixinha fechada pousada na base, baixa e recuada para ficar fora do caminho da luz ──
+// TETO = altura do interior; VAO = parte que chega à parede de baixo, com o carregador e o interruptor
+const TETO = 15, VAO = [-12.1, 30.5], INTERRUPTOR = 20.6;
+const noVao = u => u > VAO[0] && u < VAO[1];
+const meioCaixinha = p => { const f = (p.h - TETO - PAINEL) / (p.h - RIM); return [(p.ax - p.t / 2) * f - 1, (p.ay - p.t / 2) * f - 1]; };
+const caixa = (x, y, x0, y0, x1, y1) => Math.min(x - x0, x1 - x, y - y0, y1 - y);   // distância à borda, positiva por dentro
+const planta = (p, x, y, m = 0) => { const [X, Y] = meioCaixinha(p); return Math.max(caixa(x, y, m - X, m - Y, X - m, Y - m), caixa(x, y, VAO[0] + m, -p.ay - 9, VAO[1] - m, 0)); };
+function baseBateria(p, X, Y) {
+  const nu = Math.round(2 * X / STEP) + 1, nz = Math.round(2 * Y / STEP) + 1, du = 2 * X / (nu - 1), dz = 2 * Y / (nz - 1), ky = p.ay * .55, out = [];
+  const camadas = [[GROOVE - .05, BASE], [BASE - .05, 6], [5.95, 8.5], [8.45, TETO]], f = camadas.map(() => new Float32Array(nu * nz));
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nu; i++) {
+    const x = i * du - X, y = j * dz - Y, k = j * nu + i, ax = Math.abs(x) - p.ax * .5, r = Math.hypot(ax, y - Math.max(ky, Math.min(ky + 9, y)));
+    const fora = planta(p, x, y), parede = Math.max(-planta(p, x, y, 1.6), 6.1 - r), cabeca = r - 4.5;   // à volta dos parafusos há parede
+    const berco = caixa(x, y, -10.6, -Y - 9, 10.6, 30.5 - Y), modulo = caixa(x, y, -8.95, -Y - 9, 8.95, 28.5 - Y);
+    [Math.min(Math.max(parede, berco), Math.hypot(ax, y - ky) - 4.2, r - 2.2), Math.min(fora, Math.max(parede, berco), cabeca),
+      Math.min(fora, Math.max(parede, Math.min(berco, -modulo)), cabeca), Math.min(fora, parede, cabeca)].forEach((v, n) => { f[n][k] = Math.max(-.5, Math.min(.5, v / STEP * .5)); });
+  }
+  camadas.forEach(([a, b], n) => extrude(contours({ nu, nz, du, dz, f: f[n] }).map(l => l.map(([x, y]) => [x - X, y - Y])), a, b, out));
+  return out;
+}
+
 function base(p) {
   const X = p.ax + p.t / 2 + LIP, Y = p.ay + p.t / 2 + LIP, g = p.t / 2 + .15, out = [];
   const R = (x, y) => rect(-x, -y, x, y);
@@ -249,6 +284,12 @@ function base(p) {
   // calha do cabo: do tubo até à borda de baixo, tapada pelo painel de fundo quando existe
   const w = 2.7, xi = p.ax + g, yi = p.ay + g, xp = p.ax - g, yp = p.ay - g, rt = TUBO + c, a = Math.asin(w / rt), volta = [];
   for (let k = 0; k <= 64; k++) { const t = -Math.PI / 2 - a - (2 * Math.PI - 2 * a) * k / 64; volta.push([rt * Math.cos(t), rt * Math.sin(t)]); }
+  if (p.bat) {
+    extrude([R(X, Y), ...keys], 0, GROOVE, out);
+    extrude([R(X, Y), rev(R(xi, yi))], GROOVE - .05, BASE, out);
+    for (const v of baseBateria(p, xp, yp)) out.push(v);
+    return extrude([arco(TUBO + c, TUBO + c + 2.4, 5.4)], GROOVE - .05, TETO, out);
+  }
   extrude([R(X, Y), ...keys], 0, 1, out);
   extrude([[[-X, -Y], [-w, -Y], [-w, 0], [w, 0], [w, -Y], [X, -Y], [X, Y], [-X, Y]], ...keys], .95, GROOVE, out);
   extrude([[[-X, -Y], [-w, -Y], [-w, -yi], [-xi, -yi], [-xi, yi], [xi, yi], [xi, -yi], [w, -yi], [w, -Y], [X, -Y], [X, Y], [-X, Y]],
@@ -261,19 +302,21 @@ function base(p) {
 // Tem os furos de pendurar e o do casquilho; o cabo passa por baixo, na calha da base.
 const PAINEL = 1.4, EMBUTIDO = 0.6;
 const meioPainel = p => [p.ax - p.t / 2 - .4, p.ay - p.t / 2 - .4];
+// Com bateria é a tampa da caixinha: fica mais acima, tapa os furos e pode não ter desenho.
 function painel(F, p, m) {
-  const [X, Y] = meioPainel(p), nu = Math.round(2 * X / STEP) + 1, nz = Math.round(2 * Y / STEP) + 1, du = 2 * X / (nu - 1), dz = 2 * Y / (nz - 1);
+  const [X, Y] = meioPainel(p), z0 = p.bat ? TETO : BASE, nu = Math.round(2 * X / STEP) + 1, nz = Math.round(2 * Y / STEP) + 1, du = 2 * X / (nu - 1), dz = 2 * Y / (nz - 1);
   const livre = new Float32Array(nu * nz), preto = new Float32Array(nu * nz), resto = new Float32Array(nu * nz), ky = p.ay * .55;
   for (let j = 0; j < nz; j++) for (let i = 0; i < nu; i++) {
     const x = X - i * du, y = j * dz - Y, k = j * nu + i, ax = Math.abs(x) - p.ax * .5;
-    const d = Math.min(Math.hypot(x, y) - TUBO - 2.9, Math.hypot(ax, y - ky) - 4.5, Math.hypot(ax, y - Math.max(ky, Math.min(ky + 9, y))) - 2.5);
-    const s = sample(F, m, x, y) - .5, l = Math.max(-.5, Math.min(.5, d / STEP * .5));
+    const d = p.bat ? Math.min(Math.hypot(x, y) - TUBO - .4, planta(p, x, y)) : Math.min(Math.hypot(x, y) - TUBO - 2.9, Math.hypot(ax, y - ky) - 4.5, Math.hypot(ax, y - Math.max(ky, Math.min(ky + 9, y))) - 2.5);
+    const s = F ? sample(F, m, x, y) - .5 : -.5, l = Math.max(-.5, Math.min(.5, d / STEP * .5));
     livre[k] = l; preto[k] = Math.min(s, l); resto[k] = Math.min(-s, l);
   }
   const g = { nu, nz, du, dz }, des = extrude(contours({ ...g, f: preto }), 0, EMBUTIDO, []), pl = extrude(contours({ ...g, f: resto }), 0, EMBUTIDO + .05, []);
   extrude(contours({ ...g, f: livre }), EMBUTIDO, PAINEL, pl);
-  const comum = { place: (x, y, z) => [X - x, y - Y, BASE + PAINEL - z], up: .3 };
-  return [{ name: 'fundo', tris: pl, size: [2 * X, 2 * Y, PAINEL], ...comum }, ...(des.length ? [{ name: 'fundo-desenho', tris: des, size: [2 * X, 2 * Y, EMBUTIDO], ...comum }] : [])];
+  const comum = { place: (x, y, z) => [X - x, y - Y, z0 + PAINEL - z], up: .3 };
+  const tam = (t, h) => { const v = [1e9, -1e9, 1e9, -1e9]; for (let i = 0; i < t.length; i += 3) { v[0] = Math.min(v[0], t[i]); v[1] = Math.max(v[1], t[i]); v[2] = Math.min(v[2], t[i + 1]); v[3] = Math.max(v[3], t[i + 1]); } return [v[1] - v[0], v[3] - v[2], h]; };
+  return [{ name: F ? 'fundo' : 'tampa-bateria', tris: pl, size: tam(pl, PAINEL), ...comum }, ...(des.length ? [{ name: 'fundo-desenho', tris: des, size: tam(des, EMBUTIDO), ...comum }] : [])];
 }
 const circ = (r, n = 72) => Array.from({ length: n }, (_, i) => [r * Math.cos(i * 2 * Math.PI / n), r * Math.sin(i * 2 * Math.PI / n)]);
 // coroa aberta em baixo (−y) com um rasgo de largura l
@@ -330,7 +373,7 @@ export function light(walls, p, X, Y, leds) {
     if (t < 1) {
       const z = l[2] * (1 - t), s = tx < ty ? (dx > 0 ? 1 : 3) : (dy > 0 ? 0 : 2), W = walls[s], u = s % 2 ? l[1] + dy * t : l[0] + dx * t;
       const i = (u + W.L / 2) / W.du, j = (z - GROOVE) / W.dz;
-      if (z < BASE) continue;
+      if (z < BASE || (p.bat && s === 2 && noVao(u) && z < TETO + PAINEL)) continue;
       if (j <= W.nz - 1) { const a = Math.max(0, Math.min(W.nu - 2, i | 0)), b = Math.min(W.nz - 2, j | 0), k = b * W.nu + a, fx = Math.max(0, Math.min(1, i - a)), fy = j - b; if ((W.f[k] * (1 - fx) + W.f[k + 1] * fx) * (1 - fy) + (W.f[k + W.nu] * (1 - fx) + W.f[k + W.nu + 1] * fx) * fy > 0) continue; }
     }
     I += w;
